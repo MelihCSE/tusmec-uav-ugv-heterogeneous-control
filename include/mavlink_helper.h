@@ -1,7 +1,7 @@
 #ifndef MAVLINK_HELPER_H
 #define MAVLINK_HELPER_H
 
-#include "mavlink/c_library_v2-master/ardupilotmega/mavlink.h"
+#include "mavlink/c_library_v2/ardupilotmega/mavlink.h"
 #include "vehicle.h"
 
 typedef struct 
