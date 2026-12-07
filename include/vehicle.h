@@ -21,6 +21,26 @@ typedef struct
 
 } Telemetry_t;
 
+typedef enum
+{
+    CMD_STATE_IDLE = 0,
+    CMD_STATE_PENDING,
+    CMD_STATE_ACCEPTED,
+    CMD_STATE_REJECTED,
+    CMD_STATE_TIMEOUT
+
+} CmdAckState_t;
+
+typedef struct
+{
+    uint16_t pending_command;
+    CmdAckState_t state;
+    uint8_t last_result;
+    uint64_t sent_time_ms;
+    uint8_t retry_count;
+
+} CommandTracker_t;     // Creating to track command's state
+
 typedef struct 
 {
     void (*update_telemetry)(Vehicle_t *self);
@@ -40,6 +60,7 @@ typedef struct Vehicle
     VTable_t VTable;
     Telemetry_t telemetry;
     bool is_connected;
+    CommandTracker_t cmd;
 
 } Vehicle_t;
 

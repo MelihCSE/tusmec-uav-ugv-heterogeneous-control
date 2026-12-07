@@ -3,6 +3,7 @@
 
 #include "mavlink/c_library_v2/ardupilotmega/mavlink.h"
 #include "vehicle.h"
+#include <time.h>
 
 typedef struct 
 {
@@ -24,5 +25,11 @@ int mavlink_send_set_mode(int sock_fd, uint8_t target_sysid, uint32_t custom_mod
 int mavlink_send_takeoff(int sock_fd, uint8_t target_sysid, double altitude);
 
 int mavlink_send_guided_target(int sock_fd, uint8_t target_sysid, double lat, double lon, double alt);
+
+uint64_t get_time_ms(void);
+
+void mavlink_track_command(Vehicle_t* vehicle, uint16_t command);
+
+void mavlink_check_cmd_timeout(Vehicle_t* vehicle, uint64_t timeout_ms);
 
 #endif /* MAVLINK_HELPER_H */

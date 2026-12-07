@@ -75,6 +75,26 @@ void mavlink_poll_telemetry(Vehicle_t* vehicle, MavlinkParser_t* parser){
                     
                     break;
                 }
+
+                case MAVLINK_MSG_ID_COMMAND_ACK: {
+                    mavlink_command_ack_t ack;
+                    mavlink_msg_command_ack_decode(&parser->msg, &ack);
+                    
+                    if(vehicle->cmd.state == CMD_STATE_PENDING && ack.command == vehicle->cmd.pending_command){
+                        vehicle->cmd.last_result = ack.result;
+                        
+                        if(ack.result == MAV_RESULT_ACCEPTED){
+                            vehicle->cmd.state = CMD_STATE_ACCEPTED;
+                            printf("[ACK] %s cmd=%u ACCEPTED\n", vehicle->name, ack.command);
+                        } else if(ack.result != MAV_RESULT_IN_PROGRESS){
+                            vehicle->cmd.state = CMD_STATE_REJECTED;
+                            fprintf(stderr, "[ACK] %s cmd=%u REJECTED (result=%u)\n", vehicle->name, ack.command, ack.result);
+                        }
+                    }
+                    
+                    break;
+                }
+
                 default:
                     break;
                 }
@@ -116,4 +136,30 @@ int mavlink_send_guided_target(int sock_fd, uint8_t target_sysid, double lat, do
                                             0.0f, 0.0f, 0.0f, // afx, afy, afz
                                             0.0f, 0.0f);      // yaw, yaw_rate
     return send_mavlink_msg(sock_fd, &msg);
+}
+
+uint64_t get_time_ms(void){
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
+void mavlink_track_command(Vehicle_t* vehicle, uint16_t command){
+    if(vehicle == NULL) return;
+
+    vehicle->cmd.pending_command = command;
+    vehicle->cmd.state = CMD_STATE_PENDING;
+    vehicle->cmd.last_result = 0;
+    vehicle->cmd.sent_time_ms = get_time_ms();
+}
+
+void mavlink_check_cmd_timeout(Vehicle_t* vehicle, uint64_t timeout_ms){
+    if(vehicle == NULL || vehicle->cmd.state != CMD_STATE_PENDING) return;
+
+    // Checking if vehicle state TIMEOUT or not
+    if(get_time_ms() - vehicle->cmd.sent_time_ms > timeout_ms){
+        vehicle->cmd.state = CMD_STATE_TIMEOUT;
+        fprintf(stderr, "[ACK] %s cmd=%u TIMEOUT!\n", vehicle->name, vehicle->cmd.pending_command);
+    }
+
 }
