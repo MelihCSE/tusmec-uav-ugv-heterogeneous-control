@@ -29,11 +29,19 @@ void mavlink_poll_telemetry(Vehicle_t* vehicle, MavlinkParser_t* parser){
     uint8_t temp[4096];
     ssize_t bytes_read;
     int max_reads = 10;
-    while(max_reads-- > 0 && (bytes_read = recv(vehicle->sock_fd, temp, sizeof(temp), MSG_DONTWAIT)) > 0){
-        if(bytes_read <= 0) return;
+    while(max_reads-- > 0){
+
+        bytes_read = tcp_receive(vehicle->sock_fd, temp, sizeof(temp));     // Recevie TCP and provide connection properly
+        if(bytes_read < 0){ 
+            vehicle->is_connected = false;
+            return;
+        }
+
+        if(bytes_read == 0) break;
 
         for(ssize_t i=0; i<bytes_read; i++){
-            if(mavlink_parse_char(vehicle->mavlink_id, temp[i], &parser->msg, &parser->status)){
+            if (mavlink_parse_char_buffer(&parser->rxmsg, &parser->rx_status,
+                              temp[i], &parser->msg, &parser->status)){
                 switch (parser->msg.msgid)
                 {
                 case MAVLINK_MSG_ID_HEARTBEAT: {
@@ -51,7 +59,19 @@ void mavlink_poll_telemetry(Vehicle_t* vehicle, MavlinkParser_t* parser){
                     vehicle->telemetry.altitude = (double)pos.relative_alt / 1000.0;
                     vehicle->telemetry.latitude = (double)pos.lat / 1e7;
                     vehicle->telemetry.longitude = (double)pos.lon / 1e7;
-                    vehicle->telemetry.gps_flag = true;
+                    bool valid_coords = (pos.lat != 0 || pos.lon != 0);
+                    bool valid_fix = (vehicle->telemetry.gps_fix_type >= 3 &&
+                                        vehicle->telemetry.satellites_visible >= 6);
+                    vehicle->telemetry.gps_flag = (valid_coords && valid_fix);
+                    
+                    break;
+                }
+
+                case MAVLINK_MSG_ID_GPS_RAW_INT: {
+                    mavlink_gps_raw_int_t gps;
+                    mavlink_msg_gps_raw_int_decode(&parser->msg, &gps);
+                    vehicle->telemetry.gps_fix_type = gps.fix_type;
+                    vehicle->telemetry.satellites_visible = gps.satellites_visible;
                     
                     break;
                 }

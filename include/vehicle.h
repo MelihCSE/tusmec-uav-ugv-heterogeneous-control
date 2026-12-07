@@ -16,6 +16,8 @@ typedef struct
     uint8_t autopilot;
     bool isArmed;
     bool gps_flag;
+    uint8_t gps_fix_type;
+    uint8_t satellites_visible;
 
 } Telemetry_t;
 
@@ -37,6 +39,7 @@ typedef struct Vehicle
     uint8_t mavlink_id;
     VTable_t VTable;
     Telemetry_t telemetry;
+    bool is_connected;
 
 } Vehicle_t;
 

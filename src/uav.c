@@ -71,8 +71,8 @@ Vehicle_t UAV_create(uint8_t id, uint16_t port){
 
     uav.sock_fd = tcp_connect("127.0.0.1", port);
     if (uav.sock_fd >= 0) {
-        // Request 10hz temeletry flow
-        mavlink_request_data_stream(uav.sock_fd, uav.mavlink_id, 10);
+        mavlink_request_data_stream(uav.sock_fd, uav.mavlink_id, 10);   // Request 10hz temeletry flow
+        uav.is_connected = true;
     }
 
     // Connect VTable polymorfic functions to UAV 

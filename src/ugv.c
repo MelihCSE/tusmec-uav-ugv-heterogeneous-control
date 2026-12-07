@@ -68,7 +68,8 @@ Vehicle_t UGV_create(uint8_t id, uint16_t port){
     ugv.port = port;
     ugv.sock_fd = tcp_connect("127.0.0.1", port);
     if(ugv.sock_fd >= 0){
-        mavlink_request_data_stream(ugv.sock_fd, ugv.mavlink_id, 10);
+        mavlink_request_data_stream(ugv.sock_fd, ugv.mavlink_id, 10); // Request 10hz temeletry flow
+        ugv.is_connected = true;
     }
 
     ugv.VTable.update_telemetry = ugv_update_telemetry;

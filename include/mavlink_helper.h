@@ -6,6 +6,8 @@
 
 typedef struct 
 {
+    mavlink_message_t rxmsg;
+    mavlink_status_t rx_status;
     mavlink_message_t msg;
     mavlink_status_t status;
 
