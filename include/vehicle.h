@@ -41,10 +41,21 @@ typedef struct
 
 } CommandTracker_t;     // Creating to track command's state
 
+typedef enum
+{
+    PREP_IDLE = 0,
+    PREP_SET_MODE,
+    PREP_ARM,
+    PREP_TAKEOFF,
+    PREP_DONE,
+    PREP_FAILED
+
+} PrepareState_t;
+
 typedef struct 
 {
     void (*update_telemetry)(Vehicle_t *self);
-    int (*take_off)(Vehicle_t *self, double altitude);
+    int (*prepare)(Vehicle_t *self, double target_alt);
     int (*landing)(Vehicle_t *self);
     void (*guidance)(Vehicle_t *self, double longitude, double latitude, double altitude);
     void (*hold_vehicle)(Vehicle_t *self);
@@ -61,6 +72,11 @@ typedef struct Vehicle
     Telemetry_t telemetry;
     bool is_connected;
     CommandTracker_t cmd;
+    PrepareState_t prep_state;
+    bool has_target;
+    double target_lat;
+    double target_lon;
+    double target_alt;
 
 } Vehicle_t;
 

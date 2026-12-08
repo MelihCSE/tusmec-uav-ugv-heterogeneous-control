@@ -18,24 +18,59 @@ static void ugv_update_telemetry(Vehicle_t *self){
     mavlink_poll_telemetry(self, parser);
 }
 
-static int ugv_take_off(Vehicle_t* self, double altitude){
+static int ugv_prepare(Vehicle_t* self, double target_alt){
     if(self == NULL) return -1;
+    if(self->prep_state == PREP_DONE) return 1;
+    if(self->prep_state == PREP_FAILED) return -1;
 
-    // UGV does not use altitude
-    (void)altitude; 
+    (void)target_alt;    // UGV does not use Altitude Value
 
-    if(mavlink_send_set_mode(self->sock_fd, self->mavlink_id, ROVER_MODE_GUIDED) < 0){
-        return -1;
-    }
-    usleep(200000);
-
-    if(mavlink_send_arm(self->sock_fd, self->mavlink_id, true) < 0){
-        return -1;
+    if(self->prep_state == PREP_IDLE){
+        self->prep_state = PREP_SET_MODE;
+        self->cmd.state = CMD_STATE_IDLE;
+        self->cmd.retry_count = 0;
     }
 
-    usleep(500000);
+    mavlink_check_cmd_timeout(self, 2000);      // Timeout control
 
-    return mavlink_send_takeoff(self->sock_fd, self->mavlink_id, 0.0f);
+    // Rejection Control
+    if(self->cmd.state == CMD_STATE_REJECTED || self->cmd.state == CMD_STATE_TIMEOUT){
+        if(self->cmd.retry_count < 3){
+            self->cmd.retry_count++;
+            self->cmd.state = CMD_STATE_IDLE;
+        } else {
+            self->prep_state = PREP_FAILED;
+            return -1;
+        }
+    }
+
+    // Acception Control
+    if(self->cmd.state == CMD_STATE_ACCEPTED){
+        self->cmd.state = CMD_STATE_IDLE;
+        self->cmd.retry_count = 0;
+        if(self->prep_state == PREP_SET_MODE) self->prep_state = PREP_ARM;
+        else if(self->prep_state == PREP_ARM){
+            self->prep_state = PREP_DONE;
+            return 1;
+        }
+        
+    }
+
+    // Send Next Command
+    if(self->cmd.state == CMD_STATE_IDLE){
+        if(self->prep_state == PREP_SET_MODE){
+            if(mavlink_send_set_mode(self->sock_fd, self->mavlink_id, ROVER_MODE_GUIDED) == 0){
+                mavlink_track_command(self, MAV_CMD_DO_SET_MODE);
+            }
+        }
+        else if(self->prep_state == PREP_ARM){
+            if(mavlink_send_arm(self->sock_fd, self->mavlink_id, true) == 0){
+                mavlink_track_command(self, MAV_CMD_COMPONENT_ARM_DISARM);
+            }
+        }
+    }
+
+    return 0;   // Preparations keep going
 }
 
 static int ugv_landing(Vehicle_t* self){
@@ -44,13 +79,25 @@ static int ugv_landing(Vehicle_t* self){
     return mavlink_send_set_mode(self->sock_fd, self->mavlink_id, ROVER_MODE_HOLD);
 }
 
-static void ugv_guidance(Vehicle_t* self, double longitude, double latitude, double altitude){
+static void ugv_guidance(Vehicle_t* self, double lon, double lat, double alt){
     if(self == NULL) return;
 
     // UGV does not use altitude
-    (void)altitude;
+    (void)alt;
 
-    mavlink_send_guided_target(self->sock_fd, self->mavlink_id, latitude, longitude, 0.0f);
+    if(self->has_target && 
+        self->target_lat == lat &&
+        self->target_alt == alt && 
+        self->target_lon == lon){
+            return;     // Same target, stop the repetition
+    }
+
+    if(mavlink_send_guided_target(self->sock_fd, self->mavlink_id, lat, lon, 0.0f) == 0){
+        self->has_target = true;
+        self->target_alt = alt;
+        self->target_lat = 0.0;
+        self->target_lon = lon;
+    }   
 }
 
 static void ugv_hold_vehicle(Vehicle_t* self){
@@ -73,10 +120,10 @@ Vehicle_t UGV_create(uint8_t id, uint16_t port){
     }
 
     ugv.VTable.update_telemetry = ugv_update_telemetry;
-    ugv.VTable.take_off = ugv_take_off;
-    ugv.VTable.landing = ugv_landing;
-    ugv.VTable.guidance = ugv_guidance;
-    ugv.VTable.hold_vehicle = ugv_hold_vehicle;
+    ugv.VTable.prepare          = ugv_prepare;
+    ugv.VTable.landing          = ugv_landing;
+    ugv.VTable.guidance         = ugv_guidance;
+    ugv.VTable.hold_vehicle     = ugv_hold_vehicle;
 
     return ugv;
 }

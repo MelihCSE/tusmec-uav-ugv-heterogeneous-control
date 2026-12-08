@@ -3,7 +3,6 @@
 #include "mavlink_helper.h"
 
 #include <stdint.h>
-#include <unistd.h>
 
 // ArduCopter Flight Mode Constants
 #define COPTER_MODE_GUIDED 4
@@ -21,23 +20,62 @@ static void uav_update_telemetry(Vehicle_t* self){
 }
 
 // VTable->take_off
-static int uav_take_off(Vehicle_t* self, double altitude){
+static int uav_prepare(Vehicle_t* self, double target_alt){
     if(self == NULL) return -1;
+    if(self->prep_state == PREP_DONE) return 1;
+    if(self->prep_state == PREP_FAILED) return -1;
 
-    // Set GUIDED Mode
-    if(mavlink_send_set_mode(self->sock_fd, self->mavlink_id, COPTER_MODE_GUIDED) < 0){
-        return -1;
+    if(self->prep_state == PREP_IDLE){
+        self->prep_state = PREP_SET_MODE;
+        self->cmd.state = CMD_STATE_IDLE;
+        self->cmd.retry_count = 0;
     }
 
-    usleep(200000);
+    mavlink_check_cmd_timeout(self, 2000);      // Timeout control
 
-    if(mavlink_send_arm(self->sock_fd, self->mavlink_id, true) < 0){
-        return -1;
+    // Rejection Control
+    if(self->cmd.state == CMD_STATE_REJECTED || self->cmd.state == CMD_STATE_TIMEOUT){
+        if(self->cmd.retry_count < 3){
+            self->cmd.retry_count++;
+            self->cmd.state = CMD_STATE_IDLE;
+        } else {
+            self->prep_state = PREP_FAILED;
+            return -1;
+        }
     }
 
-    usleep(500000);
+    // Acception Control
+    if(self->cmd.state == CMD_STATE_ACCEPTED){
+        self->cmd.state = CMD_STATE_IDLE;
+        self->cmd.retry_count = 0;
+        if(self->prep_state == PREP_SET_MODE) self->prep_state = PREP_ARM;
+        else if(self->prep_state == PREP_ARM) self->prep_state = PREP_TAKEOFF;
+        else if(self->prep_state == PREP_TAKEOFF){
+            self->prep_state = PREP_DONE;
+            return 1;
+        }
+    }
 
-    return mavlink_send_takeoff(self->sock_fd, self->mavlink_id, altitude);
+    // Send Next Command
+    if(self->cmd.state == CMD_STATE_IDLE){
+        if(self->prep_state == PREP_SET_MODE){
+            if(mavlink_send_set_mode(self->sock_fd, self->mavlink_id, COPTER_MODE_GUIDED) == 0){
+                mavlink_track_command(self, MAV_CMD_DO_SET_MODE);
+            }
+        }
+        else if(self->prep_state == PREP_ARM){
+            if(mavlink_send_arm(self->sock_fd, self->mavlink_id, true) == 0){
+                mavlink_track_command(self, MAV_CMD_COMPONENT_ARM_DISARM);
+            }
+        }
+        else if(self->prep_state == PREP_TAKEOFF){
+            if(mavlink_send_takeoff(self->sock_fd, self->mavlink_id, target_alt) == 0){
+                mavlink_track_command(self, MAV_CMD_NAV_TAKEOFF);
+            }
+        }
+    }
+
+    return 0;   // Preparations keep going
 }
 
 // VTable->landing
@@ -51,7 +89,19 @@ static int uav_landing(Vehicle_t* self){
 static void uav_guidance(Vehicle_t* self, double lon, double lat, double alt){
     if(self == NULL) return;
 
-    mavlink_send_guided_target(self->sock_fd, self->mavlink_id, lat, lon, alt);
+    if(self->has_target && 
+        self->target_lat == lat &&
+        self->target_alt == alt && 
+        self->target_lon == lon){
+            return;     // Same target, stop the repetition
+    }
+
+    if(mavlink_send_guided_target(self->sock_fd, self->mavlink_id, lat, lon, alt) == 0){
+        self->has_target = true;
+        self->target_alt = alt;
+        self->target_lat = lat;
+        self->target_lon = lon;
+    }
 }
 
 // VTable->hold_vehicle
@@ -77,7 +127,7 @@ Vehicle_t UAV_create(uint8_t id, uint16_t port){
 
     // Connect VTable polymorfic functions to UAV 
     uav.VTable.update_telemetry = uav_update_telemetry;
-    uav.VTable.take_off         = uav_take_off;
+    uav.VTable.prepare          = uav_prepare;
     uav.VTable.landing          = uav_landing;
     uav.VTable.guidance         = uav_guidance;
     uav.VTable.hold_vehicle     = uav_hold_vehicle;

@@ -75,22 +75,27 @@ int coordinator_step(Coordinator_t *coord) {
 
             printf("[COORD] GPS locked. %d scan points generated. Take-Off begins...\n",
                    coord->total_scan_points);
-
-            // Take-off UAV, setting UGV
-            uav->VTable.take_off(uav, SCAN_ALTITUDE_M);
-            ugv->VTable.take_off(ugv, 0.0);
-
+            
             coord->status = STATE_UAV_TAKEOFF;
             break;
         }
 
         case STATE_UAV_TAKEOFF: {
+
+            int uav_ready = uav->VTable.prepare(uav, SCAN_ALTITUDE_M);
+            int ugv_ready = ugv->VTable.prepare(ugv, 0.0);
+
+            if(uav_ready < 0 || ugv_ready < 0){
+                fprintf(stderr, "[COORD] Vehicle preparation failed!\n");
+                return -1;
+            }
+           
             // Once it reaches the target altitude, UAV will begin area scanning
-            if (uav->telemetry.altitude >= (SCAN_ALTITUDE_M - 1.0)) {
-                printf("[COORD] UAV reached %.1f m altitude. Field scanning begins!\n",
-                       uav->telemetry.altitude);
-                coord->current_wp_index = 0;
-                coord->status = STATE_AREA_SCAN;
+            if(uav_ready == 1 && ugv_ready == 1 &&
+                uav->telemetry.altitude >= (SCAN_ALTITUDE_M - 1.0)){
+                    printf("[COORD] Vehicle ready, UAV at %.1f m. Field scannig begins!\n", uav->telemetry.altitude);
+                    coord->current_wp_index = 0;
+                    coord->status = STATE_AREA_SCAN;
             }
             break;
         }
@@ -114,7 +119,7 @@ int coordinator_step(Coordinator_t *coord) {
                 gps_distance(uav_pos, coord->target_point) < DETECTION_RADIUS_M) {
                 coord->target_found = true;
                 coord->status = STATE_UGV_ASSIGN;
-                ugv->VTable.take_off(ugv, 0.0f);
+        
                 printf("[COORD] TARGET DETECTED! (%.6f, %.6f) -> UGV IS BEING ASSIGNED!\n",
                        coord->target_point.latitude, coord->target_point.longitude);
             }
