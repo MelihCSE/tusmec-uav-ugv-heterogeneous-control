@@ -20,7 +20,7 @@ fi
 INSTANCE=0
 
 # UAV CONTAINER (ArduCopter)
-for((i=1; i<=NUM_UAV; i++)) do
+for((i=1; i<=NUM_UAV; i++)); do
     SYSID=$((INSTANCE + 1))
     PORT_QGC=$((5760 + INSTANCE * 10))
     PORT_APP=$((5762 + INSTANCE * 10))
@@ -34,9 +34,9 @@ for((i=1; i<=NUM_UAV; i++)) do
         "$IMAGE_NAME" \
         /usr/local/bin/arducopter -S -I"${INSTANCE}" \
         --home "${BASE_LAT},${LON},${BASE_ALT},0" \
-        --model + --sysid "${SYSID}" >/dev/nul
+        --model + --sysid "${SYSID}" >/dev/null
     
-    echo "[SITL] Beginned: ${NAME} | SYSID=${SYSID} | QGC=TCP:${PORT_QGC} | APP=TPC:${PORT_APP}"
+    echo "[SITL] Beginned: ${NAME} | SYSID=${SYSID} | QGC=TCP:${PORT_QGC} | APP=TCP:${PORT_APP}"
     INSTANCE=$((INSTANCE + 1))
 done
 
