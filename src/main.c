@@ -8,8 +8,8 @@
 
 int main(void){
     // 1. Create vehicles
-    Vehicle_t uav = UAV_create(1, 5762);
-    Vehicle_t ugv = UGV_create(2, 5772);
+    Vehicle_t uav = vehicle_create(VEHICLE_TYPE_UAV, 1, "127.0.0.1", 5762, CAP_AERIAL_SCAN);
+    Vehicle_t ugv = vehicle_create(VEHICLE_TYPE_UGV, 2, "127.0.0.1", 5762, CAP_GROUND_REACH);
 
     // 2. Provide connection and check connection control
     if(uav.sock_fd < 0){
@@ -57,9 +57,10 @@ int main(void){
         usleep(100000);
     }
 
-    // 5. Close sockets 
-    tcp_close(uav.sock_fd);
-    tcp_close(ugv.sock_fd);
+    // 5. Destroy Vehicles 
+    vehicle_destroy(&uav);
+    vehicle_destroy(&ugv);
+    
 
     return 0;
 }

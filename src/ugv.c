@@ -2,20 +2,18 @@
 #include "net_tcp.h"
 #include "mavlink_helper.h"
 
-#include <stdint.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 // ArduRover Ride Mode Constants
 #define ROVER_MODE_HOLD 4
 #define ROVER_MODE_GUIDED 15
 
-static MavlinkParser_t ugv_parsers[16];
 
 static void ugv_update_telemetry(Vehicle_t *self){
-    if(self == NULL) return;
+    if(self == NULL || self->parser == NULL) return;
 
-    MavlinkParser_t* parser = &ugv_parsers[self->mavlink_id % 16];
-    mavlink_poll_telemetry(self, parser);
+    mavlink_poll_telemetry(self, (MavlinkParser_t*)self->parser);
 }
 
 static int ugv_prepare(Vehicle_t* self, double target_alt){
@@ -106,13 +104,19 @@ static void ugv_hold_vehicle(Vehicle_t* self){
     mavlink_send_set_mode(self->sock_fd, self->mavlink_id, ROVER_MODE_HOLD);
 }
 
-Vehicle_t UGV_create(uint8_t id, uint16_t port){
+Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabilities){
     Vehicle_t ugv;
     memset(&ugv, 0, sizeof(ugv));
 
     snprintf(ugv.name, VEHICLE_NAME_LENGTH, "UGV_%u", id);
+    
+    ugv.capabilities = (capabilities != CAP_NONE) ? capabilities : CAP_GROUND_REACH;
+    ugv.type =  VEHICLE_TYPE_UGV;
+    ugv.role_state = VEH_STATE_IDLE;
     ugv.mavlink_id = id;
     ugv.port = port;
+    ugv.parser = calloc(1, sizeof(MavlinkParser_t));
+    
     ugv.sock_fd = tcp_connect("127.0.0.1", port);
     if(ugv.sock_fd >= 0){
         mavlink_request_data_stream(ugv.sock_fd, ugv.mavlink_id, 10); // Request 10hz temeletry flow

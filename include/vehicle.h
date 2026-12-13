@@ -5,8 +5,31 @@
 #include <stdint.h>
 
 #define VEHICLE_NAME_LENGTH 128
+#define VEHICLE_IP_LENGTH   64
+
+// Cabability Bitmaks FLags
+#define CAP_NONE            0U
+#define CAP_AERIAL_SCAN     (1U << 0)   // UAV
+#define CAP_GROUND_REACH    (1U << 1)   // UGV
 
 typedef struct Vehicle Vehicle_t;
+
+
+typedef enum
+{
+    VEHICLE_TYPE_UAV = 0,
+    VEHICLE_TYPE_UGV
+
+} VehicleType_t;
+
+typedef enum
+{
+    VEH_STATE_IDLE = 0,
+    VEH_STATE_PREPARING,
+    VEH_STATE_BUSY,
+    VEH_STATE_FAULT
+
+} VehicleRoleState_t;
 
 typedef struct 
 {
@@ -62,6 +85,7 @@ typedef struct
 
 } VTable_t;
 
+//--- MAIN VEHICLE STRUCT ---//
 typedef struct Vehicle 
 {
     char name[VEHICLE_NAME_LENGTH];
@@ -77,11 +101,17 @@ typedef struct Vehicle
     double target_lat;
     double target_lon;
     double target_alt;
+    VehicleType_t type;
+    uint32_t capabilities;
+    VehicleRoleState_t role_state;
+    char ip[VEHICLE_IP_LENGTH];
+    void* parser;
 
 } Vehicle_t;
 
-Vehicle_t UAV_create(uint8_t id, uint16_t port);
-Vehicle_t UGV_create(uint8_t id, uint16_t port);
-
+Vehicle_t UAV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabilities);
+Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabilities);
+Vehicle_t vehicle_create(VehicleType_t type, uint8_t id, const char* ip, uint16_t port, uint32_t capabilities);
+void vehicle_destroy(Vehicle_t* vehicle);
 
 #endif /* VEHICLE_H */

@@ -2,21 +2,17 @@
 #include "net_tcp.h"
 #include "mavlink_helper.h"
 
-#include <stdint.h>
+#include <stdlib.h>
 
 // ArduCopter Flight Mode Constants
 #define COPTER_MODE_GUIDED 4
 #define COPTER_MODE_LOITER 5
 #define COPTER_MODE_LAND   9
 
-// Saving every UAV's MAVLink packet parser for theri IDs 
-static MavlinkParser_t uav_parsers[16];
-
 // VTable->update_telemetry
 static void uav_update_telemetry(Vehicle_t* self){
-    if(self == NULL) return;
-    MavlinkParser_t* parser = &uav_parsers[self->mavlink_id % 16];
-    mavlink_poll_telemetry(self, parser);
+    if(self == NULL || self->parser == NULL) return;
+    mavlink_poll_telemetry(self, (MavlinkParser_t*)self->parser);
 }
 
 // VTable->take_off
@@ -111,14 +107,20 @@ static void uav_hold_vehicle(Vehicle_t* self){
     mavlink_send_set_mode(self->sock_fd, self->mavlink_id, COPTER_MODE_LOITER);
 }
 
-Vehicle_t UAV_create(uint8_t id, uint16_t port){
+Vehicle_t UAV_create(uint8_t id, const char *ip, uint16_t port, uint32_t capabilities){
     Vehicle_t uav;
     memset(&uav, 0, sizeof(Vehicle_t));
 
     snprintf(uav.name, VEHICLE_NAME_LENGTH, "UAV_%u", id);
+    snprintf(uav.ip, VEHICLE_IP_LENGTH, "%s", (ip != NULL) ? ip : "127.0.0.1");
+
+    uav.type = VEHICLE_TYPE_UAV;
+    uav.capabilities = (capabilities != CAP_NONE) ? capabilities : CAP_AERIAL_SCAN;
+    uav.role_state = VEH_STATE_IDLE;
     uav.mavlink_id = id;
     uav.port = port;
-
+    uav.parser = calloc(1, sizeof(MavlinkParser_t));
+    
     uav.sock_fd = tcp_connect("127.0.0.1", port);
     if (uav.sock_fd >= 0) {
         mavlink_request_data_stream(uav.sock_fd, uav.mavlink_id, 10);   // Request 10hz temeletry flow
