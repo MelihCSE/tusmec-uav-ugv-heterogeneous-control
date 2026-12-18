@@ -93,7 +93,7 @@ static void ugv_guidance(Vehicle_t* self, double lon, double lat, double alt){
     if(mavlink_send_guided_target(self->sock_fd, self->mavlink_id, lat, lon, 0.0f) == 0){
         self->has_target = true;
         self->target_alt = alt;
-        self->target_lat = 0.0;
+        self->target_lat = lat;
         self->target_lon = lon;
     }   
 }

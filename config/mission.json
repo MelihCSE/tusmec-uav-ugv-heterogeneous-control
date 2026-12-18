@@ -1,0 +1,34 @@
+{
+    "scan_area": {
+        "width_m": 80.0,
+        "height_m": 60.0,
+        "step_m": 15.0,
+        "altitude_m": 15.0,
+        "detection_radius_m": 10.0,
+        "waypoint_tolerance_m": 2.5
+    },
+
+    "vehicles": [
+        {
+        "type": "UAV",
+        "id": 1,
+        "ip": "127.0.0.1",
+        "port": 5762,
+        "capabilities": ["AERIAL_SCAN"]
+        },
+        {
+        "type": "UGV",
+        "id": 2,
+        "ip": "127.0.0.1",
+        "port": 5772,
+        "capabilities": ["GROUND_REACH"]
+        }
+    ],
+
+    "targets": [
+        { "latitude": 42.389850, "longitude": -71.147900 },
+        { "latitude": 42.390150, "longitude": -71.147300 }
+    ],
+    "random_target_count": 0
+
+}

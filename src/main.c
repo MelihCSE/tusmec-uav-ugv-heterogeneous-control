@@ -1,66 +1,66 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <stdio.h>
 
 #include "coordinator.h"
 #include "vehicle.h"
 #include "net_tcp.h"
+#include "config.h"
 
-int main(void){
-    // 1. Create vehicles
-    Vehicle_t uav = vehicle_create(VEHICLE_TYPE_UAV, 1, "127.0.0.1", 5762, CAP_AERIAL_SCAN);
-    Vehicle_t ugv = vehicle_create(VEHICLE_TYPE_UGV, 2, "127.0.0.1", 5762, CAP_GROUND_REACH);
-
-    // 2. Provide connection and check connection control
-    if(uav.sock_fd < 0){
-        fprintf(stderr, "Error: Failed UAV TCP connection (port: %u).", uav.port);
-        exit(EXIT_FAILURE);
-    }
-    if(ugv.sock_fd < 0){
-        fprintf(stderr, "Error: Failed UGV TCP connection (port: %u).", ugv.port);
-        tcp_close(uav.sock_fd);
-        exit(EXIT_FAILURE);
+int main(int argc, char *argv[]) {
+    // 1. Load mission configuration from JSON
+    const char *cfg_path = (argc > 1) ? argv[1] : "config/mission.json";
+    MissionConfig_t cfg;
+    if (config_load(cfg_path, &cfg) < 0 || cfg.vehicle_count <= 0) {
+        fprintf(stderr, "Error: Failed to load mission config (%s).\n", cfg_path);
+        return EXIT_FAILURE;
     }
 
-    printf("UAV & UGV is connected succesfully!\n");
-
-    // 3. Declare coordinator_t structure 
-    Coordinator_t coord; 
+    // 2. Initialize coordinator and create all vehicles dynamically
+    Coordinator_t coord;
     coordinator_init(&coord);
-    if(coordinator_add_vehicle(&coord, &uav) < 0){
-        fprintf(stderr, "Error: Failed adding vehicle: UAV.");
-        tcp_close(uav.sock_fd);
-        tcp_close(ugv.sock_fd);
-        exit(EXIT_FAILURE);
-    }
-    if(coordinator_add_vehicle(&coord, &ugv) < 0){
-        fprintf(stderr, "Error: Failed adding vehicle: UGV.");
-        tcp_close(uav.sock_fd);
-        tcp_close(ugv.sock_fd);
-        exit(EXIT_FAILURE);
+
+    Vehicle_t vehicles[MAX_VEHICLES];
+    for (int i = 0; i < cfg.vehicle_count; i++) {
+        VehicleConfig_t *vc = &cfg.vehicles[i];
+        vehicles[i] = vehicle_create(vc->type, vc->id, vc->ip, vc->port, vc->capabilities);
+        if (vehicles[i].sock_fd < 0) {
+            fprintf(stderr, "Error: Failed TCP connection for %s (%s:%u).\n",
+                    vehicles[i].name, vehicles[i].ip, vehicles[i].port);
+            for (int j = 0; j < i; j++) {
+                vehicle_destroy(&vehicles[j]);
+            }
+            return EXIT_FAILURE;
+        }
+
+        if (coordinator_add_vehicle(&coord, &vehicles[i]) < 0) {
+            fprintf(stderr, "Error: Failed adding vehicle %s.\n", vehicles[i].name);
+            for (int j = 0; j <= i; j++) {
+                vehicle_destroy(&vehicles[j]);
+            }
+            return EXIT_FAILURE;
+        }
+        printf("Connected: %s (%s:%u)\n", vehicles[i].name, vehicles[i].ip, vehicles[i].port);
     }
 
-    // 4. Main mission cycle
-    while(true){
+    // 3. Main mission cycle (10 Hz)
+    while (true) {
         int res = coordinator_step(&coord);
-
-        if(res == 1){
+        if (res == 1) {
             printf("Mission completed successfully!\n");
             break;
-        }
-        else if(res < 0){
+        } else if (res < 0) {
             fprintf(stderr, "Error: Mission aborted due to an error.\n");
             break;
         }
-
-        // Waiting for 100ms = 10Hz
         usleep(100000);
     }
 
-    // 5. Destroy Vehicles 
-    vehicle_destroy(&uav);
-    vehicle_destroy(&ugv);
-    
+    // 4. Clean up all vehicles
+    for (int i = 0; i < cfg.vehicle_count; i++) {
+        vehicle_destroy(&vehicles[i]);
+    }
 
     return 0;
 }

@@ -1,4 +1,5 @@
 #include "coordinator.h"
+#include "mavlink_helper.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -37,6 +38,18 @@ static Vehicle_t* get_vehicle_by_prefix(Coordinator_t *coord, const char *prefix
 int coordinator_step(Coordinator_t *coord) {
     if (coord == NULL || coord->vehicle_count < 2) {
         return -1;
+    }
+
+    // Sending heartbeat every 1000 ms
+    static uint64_t last_gcs_hb_ms = 0;
+    uint64_t now_ms = get_time_ms();
+    if (now_ms - last_gcs_hb_ms >= 1000) {
+        for (int i = 0; i < coord->vehicle_count; i++) {
+            if (coord->vehicles[i]->is_connected) {
+                mavlink_send_gcs_heartbeat(coord->vehicles[i]->sock_fd);
+            }
+        }
+        last_gcs_hb_ms = now_ms;
     }
 
     // Update the telemetry of all vehicles via the polymorphic VTable interface 

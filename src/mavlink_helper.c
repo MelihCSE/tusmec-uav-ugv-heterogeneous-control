@@ -163,3 +163,11 @@ void mavlink_check_cmd_timeout(Vehicle_t* vehicle, uint64_t timeout_ms){
     }
 
 }
+
+int mavlink_send_gcs_heartbeat(int sock_fd) {
+    mavlink_message_t msg;
+    mavlink_msg_heartbeat_pack(GCS_SYSID, GCS_COMPID, &msg,
+                               MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID,
+                               0, 0, MAV_STATE_ACTIVE);
+    return send_mavlink_msg(sock_fd, &msg);
+}

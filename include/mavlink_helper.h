@@ -32,4 +32,6 @@ void mavlink_track_command(Vehicle_t* vehicle, uint16_t command);
 
 void mavlink_check_cmd_timeout(Vehicle_t* vehicle, uint64_t timeout_ms);
 
+int mavlink_send_gcs_heartbeat(int sock_ft);
+
 #endif /* MAVLINK_HELPER_H */
