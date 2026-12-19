@@ -109,6 +109,7 @@ Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabil
     memset(&ugv, 0, sizeof(ugv));
 
     snprintf(ugv.name, VEHICLE_NAME_LENGTH, "UGV_%u", id);
+    snprintf(ugv.ip, VEHICLE_IP_LENGTH, "%s", (ip == NULL) ? ip : "127.0.0.1");
     
     ugv.capabilities = (capabilities != CAP_NONE) ? capabilities : CAP_GROUND_REACH;
     ugv.type =  VEHICLE_TYPE_UGV;
@@ -117,7 +118,7 @@ Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabil
     ugv.port = port;
     ugv.parser = calloc(1, sizeof(MavlinkParser_t));
     
-    ugv.sock_fd = tcp_connect("127.0.0.1", port);
+    ugv.sock_fd = tcp_connect(ugv.ip, port);
     if(ugv.sock_fd >= 0){
         mavlink_request_data_stream(ugv.sock_fd, ugv.mavlink_id, 10); // Request 10hz temeletry flow
         ugv.is_connected = true;

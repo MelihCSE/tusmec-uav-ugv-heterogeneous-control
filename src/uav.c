@@ -121,7 +121,7 @@ Vehicle_t UAV_create(uint8_t id, const char *ip, uint16_t port, uint32_t capabil
     uav.port = port;
     uav.parser = calloc(1, sizeof(MavlinkParser_t));
     
-    uav.sock_fd = tcp_connect("127.0.0.1", port);
+    uav.sock_fd = tcp_connect(uav.ip, port);
     if (uav.sock_fd >= 0) {
         mavlink_request_data_stream(uav.sock_fd, uav.mavlink_id, 10);   // Request 10hz temeletry flow
         uav.is_connected = true;
