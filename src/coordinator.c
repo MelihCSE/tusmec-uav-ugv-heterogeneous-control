@@ -1,19 +1,16 @@
 #include "coordinator.h"
 #include "mavlink_helper.h"
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 
-#define SCAN_ALTITUDE_M        15.0
-#define SCAN_AREA_WIDTH_M      40.0
-#define SCAN_AREA_HEIGHT_M     40.0
-#define SCAN_STEP_M            10.0
-
-#define WAYPOINT_TOLERANCE_M    2.0
-#define DETECTION_RADIUS_M      6.0
-
-void coordinator_init(Coordinator_t *coord) {
+void coordinator_init(Coordinator_t *coord, const MissionConfig_t *cfg) {
     if (coord == NULL) return;
     memset(coord, 0, sizeof(Coordinator_t));
+    if (cfg != NULL) {
+        coord->config = *cfg;
+    }
+    task_queue_init(&coord->queue);
     coord->status = STATE_INIT;
 }
 
@@ -25,22 +22,48 @@ int coordinator_add_vehicle(Coordinator_t *coord, Vehicle_t *vehicle) {
     return 0;
 }
 
-// Helper: Finds the vehicles by searching for their names.
-static Vehicle_t* get_vehicle_by_prefix(Coordinator_t *coord, const char *prefix) {
-    for (int i = 0; i < coord->vehicle_count; i++) {
-        if (strncmp(coord->vehicles[i]->name, prefix, strlen(prefix)) == 0) {
-            return coord->vehicles[i];
+// Helper: Assign pending tasks to the closest idle vehicle with matching capability
+static void assign_pending_tasks(Coordinator_t *coord) {
+    for (int i = 0; i < coord->queue.count; i++) {
+        Task_t *t = &coord->queue.tasks[i];
+        if (t->status != TASK_PENDING) continue;
+
+        Rotation_t task_ref = (t->type == TASK_AERIAL_SCAN) ? t->waypoints[t->current_wp] : t->target_point;
+
+        int best_idx = -1;
+        double best_dist = DBL_MAX;
+
+        for (int v_idx = 0; v_idx < coord->vehicle_count; v_idx++) {
+            Vehicle_t *v = coord->vehicles[v_idx];
+            if (!v->is_connected) continue;
+            if (v->role_state != VEH_STATE_IDLE) continue;
+            if ((v->capabilities & t->required_cap) != t->required_cap) continue;
+
+            Rotation_t v_pos = {v->telemetry.latitude, v->telemetry.longitude, v->telemetry.altitude};
+            double dist = gps_distance(v_pos, task_ref);
+            if (dist < best_dist) {
+                best_dist = dist;
+                best_idx = v_idx;
+            }
+        }
+
+        if (best_idx >= 0) {
+            t->status = TASK_ASSIGNED;
+            t->assigned_vehicle_idx = best_idx;
+            coord->vehicles[best_idx]->role_state = VEH_STATE_BUSY;
+            coord->vehicles[best_idx]->has_target = false;
+            printf("[COORD] Task #%d (type=%d) assigned to %s (dist: %.1f m)\n",
+                   t->id, (int)t->type, coord->vehicles[best_idx]->name, best_dist);
         }
     }
-    return NULL;
 }
 
 int coordinator_step(Coordinator_t *coord) {
-    if (coord == NULL || coord->vehicle_count < 2) {
+    if (coord == NULL || coord->vehicle_count <= 0) {
         return -1;
     }
 
-    // Sending heartbeat every 1000 ms
+    // 1. Send 1 Hz GCS heartbeat to all connected vehicles
     static uint64_t last_gcs_hb_ms = 0;
     uint64_t now_ms = get_time_ms();
     if (now_ms - last_gcs_hb_ms >= 1000) {
@@ -52,7 +75,7 @@ int coordinator_step(Coordinator_t *coord) {
         last_gcs_hb_ms = now_ms;
     }
 
-    // Update the telemetry of all vehicles via the polymorphic VTable interface 
+    // 2. Update telemetry of all vehicles via polymorphic VTable
     for (int i = 0; i < coord->vehicle_count; i++) {
         Vehicle_t *v = coord->vehicles[i];
         if (v->VTable.update_telemetry != NULL) {
@@ -60,104 +83,164 @@ int coordinator_step(Coordinator_t *coord) {
         }
     }
 
-    Vehicle_t *uav = get_vehicle_by_prefix(coord, "UAV");
-    Vehicle_t *ugv = get_vehicle_by_prefix(coord, "UGV");
-    if (uav == NULL || ugv == NULL) return -1;
-
-    Rotation_t uav_pos = {uav->telemetry.latitude, uav->telemetry.longitude, uav->telemetry.altitude};
-    Rotation_t ugv_pos = {ugv->telemetry.latitude, ugv->telemetry.longitude, 0.0};
-
     switch (coord->status) {
         case STATE_INIT: {
-            // Wait until receive valid GPS locations from both vehicles.
-            if (!uav->telemetry.gps_flag || !ugv->telemetry.gps_flag) {
-                return 0;
+            // Wait for 3D GPS lock on all vehicles
+            int scanner_idx = -1;
+            for (int i = 0; i < coord->vehicle_count; i++) {
+                Vehicle_t *v = coord->vehicles[i];
+                if (!v->telemetry.gps_flag) {
+                    return 0;
+                }
+                if (scanner_idx < 0 && (v->capabilities & CAP_AERIAL_SCAN)) {
+                    scanner_idx = i;
+                }
             }
 
-            // Generate a Boustrophedon scanning route
-            Rotation_t center = {uav_pos.latitude, uav_pos.longitude, SCAN_ALTITUDE_M};
-            coord->total_scan_points = boustrophedon(
-                center, SCAN_AREA_WIDTH_M, SCAN_AREA_HEIGHT_M, SCAN_STEP_M,
-                coord->scan_points, MAX_WAYPOINTS
-            );
-
-            // Designate a virtual target point (3rd scanning point).
-            int target_wp = (coord->total_scan_points > 3) ? 3 : 0;
-            coord->target_point = coord->scan_points[target_wp];
-            coord->target_point.altitude = 0.0;
-
-            printf("[COORD] GPS locked. %d scan points generated. Take-Off begins...\n",
-                   coord->total_scan_points);
-            
-            coord->status = STATE_UAV_TAKEOFF;
-            break;
-        }
-
-        case STATE_UAV_TAKEOFF: {
-
-            int uav_ready = uav->VTable.prepare(uav, SCAN_ALTITUDE_M);
-            int ugv_ready = ugv->VTable.prepare(ugv, 0.0);
-
-            if(uav_ready < 0 || ugv_ready < 0){
-                fprintf(stderr, "[COORD] Vehicle preparation failed!\n");
+            if (scanner_idx < 0) {
+                fprintf(stderr, "[COORD] No vehicle with CAP_AERIAL_SCAN found!\n");
                 return -1;
             }
-           
-            // Once it reaches the target altitude, UAV will begin area scanning
-            if(uav_ready == 1 && ugv_ready == 1 &&
-                uav->telemetry.altitude >= (SCAN_ALTITUDE_M - 1.0)){
-                    printf("[COORD] Vehicle ready, UAV at %.1f m. Field scannig begins!\n", uav->telemetry.altitude);
-                    coord->current_wp_index = 0;
-                    coord->status = STATE_AREA_SCAN;
+
+            // Generate Boustrophedon scan route centered on first aerial scanner
+            Vehicle_t *scanner = coord->vehicles[scanner_idx];
+            Rotation_t center = {
+                scanner->telemetry.latitude,
+                scanner->telemetry.longitude,
+                coord->config.scan_area.altitude_m
+            };
+
+            Rotation_t wps[MAX_WAYPOINTS];
+            int wp_count = boustrophedon(
+                center,
+                coord->config.scan_area.width_m,
+                coord->config.scan_area.height_m,
+                coord->config.scan_area.step_m,
+                wps, MAX_WAYPOINTS
+            );
+
+            if (wp_count <= 0) {
+                fprintf(stderr, "[COORD] Failed to generate scan waypoints!\n");
+                return -1;
+            }
+
+            task_queue_add_scan(&coord->queue, wps, wp_count);
+            printf("[COORD] All %d vehicles GPS locked. %d scan points queued. Preparing vehicles...\n",
+                   coord->vehicle_count, wp_count);
+
+            coord->status = STATE_PREPARE;
+            break;
+        }
+
+        case STATE_PREPARE: {
+            bool all_ready = true;
+            double target_alt = coord->config.scan_area.altitude_m;
+
+            for (int i = 0; i < coord->vehicle_count; i++) {
+                Vehicle_t *v = coord->vehicles[i];
+                bool is_aerial = (v->capabilities & CAP_AERIAL_SCAN) != 0;
+                double alt = is_aerial ? target_alt : 0.0;
+
+                int ready = v->VTable.prepare(v, alt);
+                if (ready < 0) {
+                    fprintf(stderr, "[COORD] Vehicle preparation failed: %s\n", v->name);
+                    return -1;
+                }
+                if (ready == 0) {
+                    all_ready = false;
+                } else if (is_aerial && v->telemetry.altitude < (target_alt - 1.0)) {
+                    all_ready = false;
+                }
+            }
+
+            if (all_ready) {
+                printf("[COORD] All %d vehicles ready. Mission execution begins!\n",
+                       coord->vehicle_count);
+                coord->status = STATE_RUNNING;
             }
             break;
         }
 
-        case STATE_AREA_SCAN:
-        case STATE_UGV_ASSIGN: {
-            // --- UAV Mission: Keep scan Boustrophedon ---
-            if (coord->current_wp_index < coord->total_scan_points) {
-                Rotation_t wp = coord->scan_points[coord->current_wp_index];
-                uav->VTable.guidance(uav, wp.longitude, wp.latitude, wp.altitude);
+        case STATE_RUNNING: {
+            // Assign any pending tasks to available capable vehicles
+            assign_pending_tasks(coord);
 
-                if (gps_distance(uav_pos, wp) < WAYPOINT_TOLERANCE_M) {
-                    printf("[COORD] UAV scan point %d/%d is completed.\n",
-                           coord->current_wp_index + 1, coord->total_scan_points);
-                    coord->current_wp_index++;
+            double wp_tol = coord->config.scan_area.waypoint_tolerance_m;
+            double det_rad = coord->config.scan_area.detection_radius_m;
+
+            // Step all active tasks
+            for (int i = 0; i < coord->queue.count; i++) {
+                Task_t *t = &coord->queue.tasks[i];
+                if (t->status != TASK_ASSIGNED || t->assigned_vehicle_idx < 0) continue;
+
+                Vehicle_t *v = coord->vehicles[t->assigned_vehicle_idx];
+                Rotation_t v_pos = {v->telemetry.latitude, v->telemetry.longitude, v->telemetry.altitude};
+
+                if (t->type == TASK_AERIAL_SCAN) {
+                    if (t->current_wp < t->wp_count) {
+                        Rotation_t wp = t->waypoints[t->current_wp];
+                        v->VTable.guidance(v, wp.longitude, wp.latitude, wp.altitude);
+
+                        if (gps_distance(v_pos, wp) < wp_tol) {
+                            printf("[COORD] %s completed scan point %d/%d (Task #%d)\n",
+                                   v->name, t->current_wp + 1, t->wp_count, t->id);
+                            t->current_wp++;
+                        }
+                    }
+
+                    // Check virtual target detection from config targets
+                    for (int k = 0; k < coord->config.target_count; k++) {
+                        if (coord->target_discovered[k]) continue;
+                        if (gps_distance(v_pos, coord->config.targets[k]) < det_rad) {
+                            coord->target_discovered[k] = true;
+                            int tid = task_queue_add_ground(&coord->queue, coord->config.targets[k]);
+                            printf("[COORD] TARGET #%d DETECTED by %s (%.6f, %.6f) -> Ground Task #%d queued!\n",
+                                   k, v->name,
+                                   coord->config.targets[k].latitude,
+                                   coord->config.targets[k].longitude, tid);
+                        }
+                    }
+
+                    if (t->current_wp >= t->wp_count) {
+                        t->status = TASK_COMPLETED;
+                        v->role_state = VEH_STATE_IDLE;
+                        v->has_target = false;
+                        printf("[COORD] Aerial Scan Task #%d COMPLETED by %s.\n", t->id, v->name);
+                    }
+                } else if (t->type == TASK_GROUND_REACH) {
+                    v->VTable.guidance(v, t->target_point.longitude, t->target_point.latitude, 0.0);
+
+                    double dist = gps_distance(v_pos, t->target_point);
+                    if (dist < wp_tol) {
+                        t->status = TASK_COMPLETED;
+                        v->role_state = VEH_STATE_IDLE;
+                        v->has_target = false;
+                        printf("[COORD] Ground Task #%d COMPLETED by %s (dist: %.2f m).\n",
+                               t->id, v->name, dist);
+                    }
                 }
             }
 
-            // --- Target Detection (Check if its not found yet) ---
-            if (!coord->target_found &&
-                gps_distance(uav_pos, coord->target_point) < DETECTION_RADIUS_M) {
-                coord->target_found = true;
-                coord->status = STATE_UGV_ASSIGN;
-        
-                printf("[COORD] TARGET DETECTED! (%.6f, %.6f) -> UGV IS BEING ASSIGNED!\n",
-                       coord->target_point.latitude, coord->target_point.longitude);
-            }
-
-            // --- UGV Mission: If target found then move towards to target ---
-            if (coord->status == STATE_UGV_ASSIGN) {
-                ugv->VTable.guidance(ugv, coord->target_point.longitude,
-                                     coord->target_point.latitude, 0.0);
-
-                double dist_to_target = gps_distance(ugv_pos, coord->target_point);
-                if (dist_to_target < WAYPOINT_TOLERANCE_M) {
-                    printf("[COORD] UGV reach target. (distance: %.2f m). MISSION COMPLETE!\n",
-                           dist_to_target);
-                    coord->status = STATE_MISSION_COMPLETE;
-                }
+            // Mission finishes ONLY when ALL scan tasks and ALL discovered ground tasks are done
+            if (task_queue_all_complete(&coord->queue)) {
+                printf("[COORD] All %d tasks completed! Finishing mission...\n", coord->queue.count);
+                coord->status = STATE_MISSION_COMPLETE;
             }
             break;
         }
 
         case STATE_MISSION_COMPLETE: {
-            ugv->VTable.hold_vehicle(ugv);
-            uav->VTable.landing(uav);
-            return 1; // Tell the main cycle that missin is over
+            for (int i = 0; i < coord->vehicle_count; i++) {
+                Vehicle_t *v = coord->vehicles[i];
+                if (v->capabilities & CAP_AERIAL_SCAN) {
+                    v->VTable.landing(v);
+                } else {
+                    v->VTable.hold_vehicle(v);
+                }
+            }
+            return 1;
         }
     }
 
-    return 0; // Mission keeps going
+    return 0;
 }

@@ -22,6 +22,13 @@
         "ip": "127.0.0.1",
         "port": 5772,
         "capabilities": ["GROUND_REACH"]
+        },
+        {
+        "type": "UGV",
+        "id": 3,
+        "ip": "127.0.0.1",
+        "port": 5782,
+        "capabilities": ["GROUND_REACH"]
         }
     ],
 

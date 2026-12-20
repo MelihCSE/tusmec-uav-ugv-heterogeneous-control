@@ -19,7 +19,7 @@ int main(int argc, char *argv[]) {
 
     // 2. Initialize coordinator and create all vehicles dynamically
     Coordinator_t coord;
-    coordinator_init(&coord);
+    coordinator_init(&coord, &cfg);
 
     Vehicle_t vehicles[MAX_VEHICLES];
     for (int i = 0; i < cfg.vehicle_count; i++) {

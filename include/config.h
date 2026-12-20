@@ -5,7 +5,6 @@
 #include <stdint.h>
 #include "vehicle.h"
 #include "planner.h"
-#include "coordinator.h"
 
 #define MAX_TARGETS 32
 

@@ -6,14 +6,15 @@
 
 #define VEHICLE_NAME_LENGTH 128
 #define VEHICLE_IP_LENGTH   64
+#define MAX_VEHICLES        64
 
 // Cabability Bitmaks FLags
 #define CAP_NONE            0U
 #define CAP_AERIAL_SCAN     (1U << 0)   // UAV
 #define CAP_GROUND_REACH    (1U << 1)   // UGV
 
+// Pre-define
 typedef struct Vehicle Vehicle_t;
-
 
 typedef enum
 {
