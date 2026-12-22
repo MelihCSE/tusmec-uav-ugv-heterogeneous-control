@@ -1,4 +1,6 @@
 #include "planner.h"
+#include <stdlib.h>
+#include <time.h>
 #include <math.h>
 #include <stddef.h>
 
@@ -20,8 +22,8 @@ static Rotation_t offset_gps(Rotation_t origin, double dx_m, double dy_m, double
 }
 
 // --- UN_COMPLICATED AREA SCAN ALGORITHM --- // 
-int boustrophedon(Rotation_t center, double width_m, double height_m, double step_m,
-                  Rotation_t *waypoints, int max_waypoints) {
+int boustrophedon(Rotation_t center, double width_m, double height_m, double step_m, 
+            Rotation_t* waypoints, int max_waypoints) {
     if (waypoints == NULL || max_waypoints <= 0 || step_m <= 0.0) {
         return 0;
     }
@@ -54,6 +56,43 @@ int boustrophedon(Rotation_t center, double width_m, double height_m, double ste
 
     return count;
 }
+
+
+int boustrophedon_partition(Rotation_t center, double width_m, double height_m, double step_m, int part_idx, int total_parts, double alt_step_m, Rotation_t* waypoints, int max_waypoints){
+
+    if(total_parts <= 0 || part_idx < 0 || part_idx >= total_parts) return 0;
+
+    double sub_width = width_m / (double)total_parts;                           // Calculate sub_width    
+    double center_dx = (-width_m / 2.0) + sub_width * ((double)part_idx + 0.5); // Calculate center_x shift
+    double sub_alt = center.altitude + (double)part_idx * alt_step_m;           // calculate sub_altitude
+
+    Rotation_t sub_center = offset_gps(center, center_dx, 0.0, sub_alt);        
+
+    return boustrophedon(sub_center, sub_width, height_m, step_m, waypoints, max_waypoints);
+}
+
+
+int generate_random_targets(Rotation_t center, double width_m, double height_m, int count, unsigned int seed, Rotation_t* out_targets, int max_targets) {
+
+    if(out_targets == NULL || count <= 0 || max_targets <= 0) return 0;
+    if(count > max_targets) count = max_targets;
+
+    srand((seed == 0) ? (unsigned int)time(NULL) : seed);   // Creating random target seed
+
+    for(int i=0; i<count; i++){
+        double rx = ((double)rand() / (double)RAND_MAX) -0.5;   // -0.5 ... +0.5
+        double ry = ((double)rand() / (double)RAND_MAX) -0.5;   // -0.5 ... +0.5        
+        double dx = rx * width_m * 0.8;
+        double dy = ry * height_m * 0.8;
+
+        // Calculate an offset coordinate and insert into a target arr
+        out_targets[i] = offset_gps(center, dx, dy, 0.0);
+    }
+
+    return count;
+}
+
+
 
 // GPS distance calculator
 double gps_distance(Rotation_t p1, Rotation_t p2) {

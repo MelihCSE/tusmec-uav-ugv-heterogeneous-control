@@ -87,13 +87,15 @@ int coordinator_step(Coordinator_t *coord) {
         case STATE_INIT: {
             // Wait for 3D GPS lock on all vehicles
             int scanner_idx = -1;
+            int num_scanners = 0;
             for (int i = 0; i < coord->vehicle_count; i++) {
                 Vehicle_t *v = coord->vehicles[i];
                 if (!v->telemetry.gps_flag) {
                     return 0;
                 }
-                if (scanner_idx < 0 && (v->capabilities & CAP_AERIAL_SCAN)) {
-                    scanner_idx = i;
+                if (v->capabilities & CAP_AERIAL_SCAN) {
+                    if(scanner_idx < 0) scanner_idx = i;    // Fırst UAV is are scan reference
+                    num_scanners++;                         // Total scanner UAV number
                 }
             }
 
@@ -110,23 +112,43 @@ int coordinator_step(Coordinator_t *coord) {
                 coord->config.scan_area.altitude_m
             };
 
-            Rotation_t wps[MAX_WAYPOINTS];
-            int wp_count = boustrophedon(
-                center,
-                coord->config.scan_area.width_m,
-                coord->config.scan_area.height_m,
-                coord->config.scan_area.step_m,
-                wps, MAX_WAYPOINTS
-            );
+            // Generate sub-zones for aerial scan task (to avoid collision while drone scans)
+            int total_wps = 0;
+            for(int k=0; k<num_scanners; k++){
+                Rotation_t wps[MAX_WAYPOINTS];
+                int wp_count = boustrophedon_partition(center, coord->config.scan_area.width_m, 
+                    coord->config.scan_area.height_m, 
+                    coord->config.scan_area.step_m, 
+                    k, num_scanners, 5.0, wps, MAX_WAYPOINTS);
+                
 
-            if (wp_count <= 0) {
-                fprintf(stderr, "[COORD] Failed to generate scan waypoints!\n");
-                return -1;
+                if (wp_count <= 0) {
+                    fprintf(stderr, "[COORD] Failed to generate scan waypoints for zone %d!\n", k);
+                    return -1;
+                }
+                
+                // Add queue for scan task process
+                task_queue_add_scan(&coord->queue, wps, wp_count);
+                total_wps += wp_count;
             }
 
-            task_queue_add_scan(&coord->queue, wps, wp_count);
-            printf("[COORD] All %d vehicles GPS locked. %d scan points queued. Preparing vehicles...\n",
-                   coord->vehicle_count, wp_count);
+            // If we wanted random target in JSON file 
+            if(coord->config.random_target_count > 0){
+                int remaining_slots = MAX_TARGETS - coord->config.target_count;
+                int added = generate_random_targets(center, 
+                    coord->config.scan_area.width_m, 
+                    coord->config.scan_area.height_m, 
+                    coord->config.random_target_count,
+                    0, 
+                    &coord->config.targets[coord->config.target_count], 
+                    remaining_slots);
+
+                coord->config.target_count += added;
+                printf("[COORD] Generated %d random targets (total: %d).\n", added, coord->config.random_target_count); 
+            }
+
+            printf("[COORD] All %d vehicles GPS locked. %d scan zones (%d total points) queued.\n",
+                   coord->vehicle_count, num_scanners, total_wps);
 
             coord->status = STATE_PREPARE;
             break;
@@ -134,12 +156,14 @@ int coordinator_step(Coordinator_t *coord) {
 
         case STATE_PREPARE: {
             bool all_ready = true;
-            double target_alt = coord->config.scan_area.altitude_m;
+            double base_alt = coord->config.scan_area.altitude_m;
+            int aerial_idx = 0;
 
             for (int i = 0; i < coord->vehicle_count; i++) {
                 Vehicle_t *v = coord->vehicles[i];
                 bool is_aerial = (v->capabilities & CAP_AERIAL_SCAN) != 0;
-                double alt = is_aerial ? target_alt : 0.0;
+                double alt = is_aerial ? (base_alt + aerial_idx * 5.0) : 0.0;
+                if(is_aerial) aerial_idx++;
 
                 int ready = v->VTable.prepare(v, alt);
                 if (ready < 0) {
@@ -148,7 +172,7 @@ int coordinator_step(Coordinator_t *coord) {
                 }
                 if (ready == 0) {
                     all_ready = false;
-                } else if (is_aerial && v->telemetry.altitude < (target_alt - 1.0)) {
+                } else if (is_aerial && v->telemetry.altitude < (alt - 1.0)) {
                     all_ready = false;
                 }
             }
