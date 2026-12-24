@@ -1,205 +1,173 @@
-# İHA ve İKA Entegrasyonu - Heterojen Sürü Koordinasyonu
+# İHA ve İKA Entegrasyonu — Heterojen Sürü Koordinasyonu
+
+ArduPilot SITL simülasyon ortamında C dili ve MAVLink v2 protokolü kullanılarak geliştirilen, araç tipinden ve araç sayısından bağımsız **heterojen (N İHA + M İKA) sürü koordinasyon yazılımı**.
+
+---
 
 ## 1. Proje Mimarisi
-* '/docs': Donanım bileşen listeleri, bağlantı şemaları ve değerlendirme raporu.
-* 'params': ArduCopter ve ArduRover için yapılandırılmış paramtere dosyaları.
-* '/src': MAVLink protokolü üzerinden haberleşen C tabanlı koordinatör yazılımı.
-* '/simulation': ArduPilot SITL simülasyon ortamı yapılandırmaları ve test notları.
+
+* **`config/`**: Araç listesi, yetenekler (`AERIAL_SCAN`, `GROUND_REACH`), tarama sahası ölçüleri ve hedef koordinatlarını içeren JSON yapılandırma dosyaları (`mission.json`).
+* **`docs/`**: Teknik değerlendirme raporu (`teknik_rapor.pdf`), donanım şemaları ve görseller.
+* **`include/`**: Modüler C başlık dosyaları (`vehicle.h`, `coordinator.h`, `planner.h`, `assigner.h`, `task.h`, `config.h`, `mavlink_helper.h`, `net_tcp.h`, `cJSON.h`) ve **`git submodule`** olarak bağlı resmi MAVLink v2 C kütüphanesi (`include/mavlink/c_library_v2`).
+* **`params/`**: ArduCopter ve ArduRover için referans parametre dosyaları (`uav.params`, `ugv.params`).
+* **`simulation/`**: Çok araçlı ArduPilot SITL Docker (`Dockerfile`), parametrik başlatma/durdurma (`start_sitl.sh`, `stop_sitl.sh`) ve test logları.
+* **`src/`**: Polimorfik araç sürücüleri (`uav.c`, `ugv.c`, `vehicle.c`), Boustrophedon alan bölme planlayıcısı (`planner.c`), Macar (*Hungarian*) görev atanması (`assigner.c`), görev kuyruğu (`task.c`), JSON yükleyici (`config.c`), MAVLink/TCP katmanı (`mavlink_helper.c`, `net_tcp.c`) ve ana koordinatör yapısı (`coordinator.c`, `main.c`).
+
+---
 
 ## 2. Donanım Bileşenleri ve Bağlantı Şemaları
-# İnsansız Hava Aracı Komponentleri:
-  * Hava Gövdesi ve Yapı 
-    • İşlev: Uçuş ve iniş sırasındaki tüm sistemleri bir arada tutan mekanik iskeleti oluşturur.
-    • Temel Özellikler: Yüksek dayanım/ağırlık oranı, düşük titreşim iletimi ve yorulmaya karşı direnç.
-    • Yaygın Malzemeler: Karbon fiber kompozitler, alüminyum alaşımlar ve özel plastikler.
 
-  * İtki Sistemi 
-    • İşlev: Hava aracını havalandırmak, dengelemek ve manevra için gerekli itki ve torku üretir.
-    • Temel Bileşenler:
-    -> Fırçasız DC Motorlar: Yüksek güç/ağırlı verimliliği, düşük ses seviyesi ve uzun çalışma ömrü. Yüksek KV değerine göre ağır yükler için daha yüksek tork sağlarken, düşük KV değeri daha küçük ve hızlı sistemler için uygundur.
-    -> Elektronik Hız Kontrol Üniteleri (ESC): Bataryadan gelen doğru akımı, motor hızını gerçek zamanlı olarak düzenlemek üzere 3 fazlı alternatif akıma dönüştürür.
-    -> Pervaneler: Kaldırma kuvvetini, seyir hızını ve aerodinamik verimliliği optimize etmek amacıyla tasarlanmıştır.
+### 2.1 Referans Donanım Bileşen Listesi (ArduPilot Uyumlu Platform)
 
-  * Güç ve Batarya Sistemi
-    • İşlev: Elektrik enerjisini depolar ve araç üzerindeki tüm elektronik aksam ile motorlara dağıtır.
-    • Temel Özellikler: Yüksek enerji yoğunluğu ve yüksek deşarj hızı kapasitesi.
-    • Yaygın Türler: Lityum Polimer (LiPo) ve Lityum-İyon (Li-Ion) batarya paketleri; uzun süreli görev yapabilen platformlar için ise yanmalı motorlar veya hidrojen yakıt hücreleri kullanılır. Sistem, Güç Dağıtım Kartları (PDB) aracılığıyla yönetilir.
+> *Not: Bu liste ArduPilot/MAVLink v2 mimarisine uyumlu standart gerçek saha bileşenlerini ele alır. Gerçek donanıma erişim sağlandığında bu bölüme ekleme yapılabilir.*
 
-  * Uçuş Kontrol Sistemi (FCS / Aviyonik)
-    • İşlev: Gerçek zamanlı dengeleme ve navigasyon yazılımlarını (PX4 veya ArduPilot gibi) çalıştıran merkezi bir "beyin" görevi görür.
-    • Temel Sensörler ve Mikrodenetleyiciler:
-      -> Ataletsel Ölçüm Birimi (IMU): Açısal hızları ve doğrusal ivmelenmeyi takip etmek için jiroskopları ve ivmeölçerleri birleştirir. 
-      -> Barometre ve Pusula: Hava basıncı aracılığıyla irtifayı, manyetik yönelim bilgisi aracılığıyla ise yönü ölçer. 
-      -> Mikrodenetleyici / İşlemci: Düşük gecikmeli döngü süreleri sağlamak amacıyla genellikle yüksek hızlı STM32 veya gelişmiş ARM işlemciler temel alınarak tasarlanmıştır.
+#### İnsansız Hava Aracı (İHA — Quadcopter Referans Mimari) - (ArduCopter - Standart)
+| Alt Sistem | Örnek Bileşen | Arayüz / Protokol | Görevi |
+| :--- | :--- | :--- | :--- |
+| **Uçuş Kontrol Kartı (FC)** | Pixhawk 6C / Cube Orange+ (STM32H7, ArduCopter) | UART, I2C, CAN, PWM/DShot | Stabilizasyon, EKF3 navigasyon, MAVLink v2 |
+| **Görev Bilgisayarı** | Raspberry Pi 5 / NVIDIA Jetson Orin Nano | UART (TELEM2) / Ethernet | Heterojen sürü koordinatör yazılımı |
+| **İtki Sistemi** | 4× Fırçasız Motor (ör. 920 KV) + 4× 40A BLHeli ESC + 10" Pervane | PWM / DShot600 | Kaldırma ve 6-DOF manevra |
+| **Güç Sistemi** | 4S–6S LiPo Batarya + PM07 Güç Modülü (PDB + Akım/Voltaj Sensörü) | Analog / I2C (SMBus) | Regüle 5 V aviyonik güç + `SYS_STATUS` batarya ölçümü |
+| **Konumlandırma (GNSS)** | Here3+ / u-blox M9N GNSS + Harici Pusula | UAVCAN / UART + I2C | 3D GPS Fix (`fix_type >= 3`), baş açısı |
+| **Telemetri & RC** | SiK 433/915 MHz veya Herelink Veri Linki + SBUS RC Alıcı | UART (TELEM1) / SBUS | YKİ (QGC) telemetri bağlantısı ve güvenlik devralma |
 
-  * Navigasyon ve Konumlandırma
-    • İşlev: Gerçek zamanlı coğrafi koordinatları ve yer hızını belirler.
-    • Temel Özellikler: Çoklu uydu sistemi desteği ve yüksek güncelleme hızları.
-    • Yaygın Teknolojiler: GNSS/GPS modülleri; santimetre düzeyinde haritalama hassasiyeti sağlamak amacıyla RTK veya PPK yöntemleriyle desteklenir.
-  
-  * İletişim ve Veri Bağlantıları
-    • İşlev: İnsansız hava aracını (İHA); telemetri, video aktarımı ve uzaktan komut girişi için yer kontrol istasyonuna (YKİ) veya pilota bağlar.
-    • Temel Özellikler: Düşük gecikme süresi, radyo frekansı (RF) parazitine karşı direnç ve güvenli, şifreli iletim kanalları.
-    • Yaygın Teknolojiler: Dijital yayılı spektrum (spread-spectrum) alıcı-vericileri, Wi-Fi veya uydu bağlantıları.
-
-  * Yükler ve Sensörler
-    • İşlev: Göreve özgü hedefin gerçekleştirilmesini sağlar.
-    • Yaygın Türler: Stabilize edilmiş gimbal sistemlerine monte edilmiş RGB veya termal kameralar, LiDAR tarayıcılar ve multispektral sensörler.
-
-* UAV - GRAPH
 ```mermaid
 graph TD
-  BATTERY --> POWER_MODULE
-  POWER_MODULE --> |5V| FLIGHT_CONTROLLER
-  POWER_MODULE --> |High-Power| ESC[ESC x4]
-  FLIGHT_CONTROLLER --> |PWM_SIGNAL| ESC
-  ESC --> MOTOR[x4]
-  GPS <-->|UART & I2C| FLIGHT_CONTROLLER
-  RC --> FLIGHT_CONTROLLER
-  TELEMETER <-->|UART-MAVLink| FLIGHT_CONTROLLER
-  TELEMETER <-.->|Radio Free - MAVLink| GCS
+  BATTERY["LiPo Batarya (4S/6S)"] --> POWER_MODULE["Güç Modülü (PDB + Akım/Voltaj)"]
+  POWER_MODULE -->|"5V Regüle"| FLIGHT_CONTROLLER["Uçuş Kontrol Kartı (Pixhawk / Cube)"]
+  POWER_MODULE -->|"Yüksek Akım"| ESC["ESC x4"]
+  FLIGHT_CONTROLLER -->|"PWM / DShot"| ESC
+  ESC --> MOTOR["Fırçasız Motor x4"]
+  GPS["GNSS + Pusula (M9N / Here3+)"] <-->|"UART / CAN + I2C"| FLIGHT_CONTROLLER
+  RC["RC Alıcı (SBUS)"] --> FLIGHT_CONTROLLER
+  COMPANION["Görev Bilgisayarı (Koordinatör)"] <-->|"UART / Ethernet - MAVLink v2"| FLIGHT_CONTROLLER
+  TELEMETRY["Telemetri Modülü (SiK / Herelink)"] <-->|"UART - MAVLink v2"| FLIGHT_CONTROLLER
+  TELEMETRY <-.->|"RF Link - MAVLink v2"| GCS["Yer Kontrol İstasyonu (QGC)"]
 ```
 
-# İnsansız Kara Aracı Komponentleri:
-  * Mobil Platform / Güç Aktarım Sistemi
-    • Yapılandırma: Tekerlekli, paletli ya da bacaklı hareket sistemlerini kullanır.
-    • Tahrik: Dişli kutuları ve hız kontrol üniteleriyle donatılmış elektrikli motorlar ya da içten yanmalı motorlar aracılığıyla güç alır.
-    • Hareket Kabiliyeti ve Kontrol: Tekerlek hızı kontrolü, kinematik yönlendirme geri bildirimi sağlar; çamur, kayalık zemin ve eğimler üzerinde araziye uyum gösterir.
+#### İnsansız Kara Aracı (İKA — Diferansiyel Sürüş Referans Mimari) - (ArduRover - Standart)
+| Alt Sistem | Örnek Bileşen | Arayüz / Protokol | Görevi |
+| :--- | :--- | :--- | :--- |
+| **Kontrol Kartı** | Pixhawk 6C / Cube Orange+ (ArduRover) | UART, I2C, PWM, Digital I/O | Otonom sürüş, GPS waypoint takibi |
+| **Sürüş & Tahrik** | 2× Redüktörlü DC/BLDC Motor + Çift Kanal Motor Sürücü (ör. Sabertooth / Roboteq) | PWM / CAN | Diferansiyel (*skid-steer*) tahrik |
+| **Odometri & Algılama** | Tekerlek Enkoderleri + u-blox M9N GNSS + 2D LiDAR (opsiyonel) | Digital I/O, UART, USB | Hız/konum kestirimi ve engel algılama |
+| **Güç & Güvenlik** | 24 V LiFePO4 / LiPo Batarya + İzole 5 V BEC + Donanımsal Acil Durdurma (E-Stop) | İzole Güç Hattı | Motor gürültüsünden yalıtılmış elektronik besleme |
+| **İletişim** | SiK / Wi-Fi / Mesh RF Telemetri Modülü | UART (MAVLink v2) | Koordinatör ve QGC ile haberleşme |
 
-  * Sensörler ve Algılama Paketi 
-    • Çevresel Sensörler: Engel tespiti ve haritalama için LiDAR/lazer tarayıcılar, stereoskopik veya monoküler kameralar ve ultrasonik/kızılötesi mesafe ölçerler.
-    • Atalet ve Konumsal Sensörler: Küresel Navigasyon Uydu Sistemleri ve tekerlek optik kodlayıcıları.
-    • Yük/Özel Sensörler: Çevresel monitörler veya robotik kollar ve KBRN dedektörleri gibi göreve özel yükler.
-
-  * Bilişim ve Elektronik Mimarisi
-    • Birincil ve İkincil Kartlar: Otonomi ve SLAM işlemleri için üst düzey tek kartlı bilgisayarlar ile sensör/motor arayüzü gibi düşük seviyeli işlemler için gerçek zamanlı mikrodenetleyicilerin bir arada kullanıldığı çok katmanlı işleme birimleri.
-    • İletişim Modülleri: Uzaktan kontrol ve veri telemetrisi için Wi-Fi, uzun menzilli RF, hücresel bağlantılar veya Bluetooth modülleri.
-    • Güvenlik Sistemleri: Anlık durum geri bildirimi sağlayan, donanım tabanlı acil durdurma devreleri.
-
-  * Güç Alt Sistemi
-    • Kaynak: Yüksek kapasiteli şarj edilebilir batarya paketleri veya hibrit/yakıtlı jeneratörler.
-    • Dağıtım: Yüksek akım çeken motorları, hassas mantık ve işlem kartlarından ayırarak voltaj düşüşlerini önlemek amacıyla kullanılan izole güç hatları ve voltaj regülatörleri.
-
-  * Yapısal ve Çevresel Koruma
-    • Şasi ve Malzemeler: Belirli yük limitleri için üretilmiş hafif, yüksek mukavemetli metaller, kompozitler veya takviyeli plastikler.
-    • Sızdırmazlık ve Yalıtım: Toza, su sıçramasına, aşırı sıcaklıklara ve mekanik şoka karşı koruma sağlamak için özel kauçuk contalar, sızdırmazlık elemanları, ısı yalıtımı, titreşim sönümleyici bağlantı elemanları ve EMI kalkanı.
-
-* UGV - GRAPH
 ```mermaid
 graph TD
-  BATTERY -->|5V| BEC
-  BATTERY -->|Motor Power| MOTOR_DRIVER
-  BEC -->|5V| MCU
-  MCU -->|PWM| MOTOR_DRIVER
-  MOTOR_DRIVER --> L_MOTOR
-  MOTOR_DRIVER --> R_DRIVER
-  L_MOTOR --> ENCODER
+  BATTERY["Ana Batarya"] -->|"5V İzole"| BEC["BEC Regülatör"]
+  BATTERY -->|"Yüksek Akım (E-Stop)"| MOTOR_DRIVER["Çift Kanal Motor Sürücü"]
+  BEC -->|"5V"| MCU["Kontrol Kartı (ArduRover)"]
+  MCU -->|"PWM / CAN"| MOTOR_DRIVER
+  MOTOR_DRIVER --> L_MOTOR["Sol Motor"]
+  MOTOR_DRIVER --> R_MOTOR["Sağ Motor"]
+  L_MOTOR --> ENCODER["Tekerlek Enkoderleri"]
   R_MOTOR --> ENCODER
-  ENCODER -->|DIGITAL I/O| MCU
-  GPS <-->|UART & I2C| MCU
-  TELEMETER <-->|UART - MAVLink| MCU
-  TELEMETER <-.->|Radio Freq - MAVLink| GCS
+  ENCODER -->|"Digital I/O"| MCU
+  GPS["GNSS + Pusula"] <-->|"UART & I2C"| MCU
+  TELEMETRY["Telemetri Modülü"] <-->|"UART - MAVLink v2"| MCU
+  TELEMETRY <-.->|"RF Link - MAVLink v2"| GCS["Yer Kontrol İstasyonu (QGC)"]
 ```
-
-## 3. Kurulum ve Çalıştırma Adımları 
-### Gereksinimler
-* **İşletim Sistemi:** Linux (Ubuntu 22.04+), macOS veya Windows (WSL2)
-* **Derleyici & Araçlar:** `gcc` veya `clang`, `make`
-* **Simülasyon & Yer Kontrol İstasyonu:** Docker, QGroundControl
-
-**Virtual Firmwares:**
-* İHA (ArduCopter): [https://firmware.ardupilot.org/Copter/stable/SITL_x86_64_linux_gnu/arducopter](https://firmware.ardupilot.org/Copter/stable/SITL_x86_64_linux_gnu/arducopter)
-* İKA (ArduRover): [https://firmware.ardupilot.org/Rover/stable/SITL_x86_64_linux_gnu/ardurover](https://firmware.ardupilot.org/Rover/stable/SITL_x86_64_linux_gnu/ardurover)
 
 ---
 
-1. ### 1. Simülasyonun Başlatılması (ArduPilot SITL)
-İHA ve İKA örneklerinin birbirinden bağımsız MAVLink kimlikleri (`SYSID`) ve TCP portları üzerinden haberleşebilmesi için iki ayrı terminalde aşağıdaki Docker konteynerleri başlatılır:
+## 3. Simülasyon Ortamı, Kurulum ve Çalıştırma
 
-* **Terminal 1 — UAV (ArduCopter | SYSID: 1 | Port: 5762):**
+### 3.1 Kullanılan Araçlar ve Sürümler
+| Bileşen | Sürüm / Kaynak | Not |
+| :--- | :--- | :--- |
+| **İşletim Sistemi** | macOS (Apple Silicon / Intel) veya Ubuntu 22.04+ Linux | Docker (`linux/amd64` uyumlu) |
+| **Derleyici** | `clang` (macOS) / `gcc` (Linux) + `make` | `-Wall -Wextra -O2` |
+| **ArduPilot SITL** | Resmi `ArduCopter` & `ArduRover` (`stable`, `SITL_x86_64_linux_gnu`) | `simulation/Dockerfile` ile `--defaults copter.parm / rover.parm` otomatik yüklenir |
+| **MAVLink C Kütüphanesi** | `mavlink/c_library_v2` (git submodule) | `include/mavlink/c_library_v2` |
+| **JSON Ayrıştırıcı** | `DaveGamble/cJSON` | `include/cJSON.h`, `src/cJSON.c` |
+| **Yer Kontrol İstasyonu** | QGroundControl v4.x | TCP portları (`5760`, `5770`, `5780`, `5790`) |
+
+### 3.2 Projeyi Klonlama ve Derleme
+MAVLink kütüphanesi `git submodule` olarak bağlı olduğu için `--recurse-submodules` ile klonlanlanır:
 ```bash
-docker run -it --rm --name uav_sitl \
-  -p 5760:5760 -p 5762:5762 \
-  --platform linux/amd64 ubuntu:22.04 bash -c "
-  apt-get update && apt-get install -y curl && \
-  curl -L [https://firmware.ardupilot.org/Copter/stable/SITL_x86_64_linux_gnu/arducopter](https://firmware.ardupilot.org/Copter/stable/SITL_x86_64_linux_gnu/arducopter) -o /usr/local/bin/arducopter && \
-  chmod +x /usr/local/bin/arducopter && \
-  /usr/local/bin/arducopter -S -I0 --home 42.3900,-71.1476,14,0 --model + --sysid 1"
-```
-
-* **Terminal 2 - UGV (ArduRover | STSID: 2 | Port: 5772)**
-```bash
-docker run -it --rm --name ugv_sitl \
-  -p 5770:5770 -p 5772:5772 \
-  --platform linux/amd64 ubuntu:22.04 bash -c "
-  apt-get update && apt-get install -y curl && \
-  curl -L [https://firmware.ardupilot.org/Rover/stable/SITL_x86_64_linux_gnu/ardurover](https://firmware.ardupilot.org/Rover/stable/SITL_x86_64_linux_gnu/ardurover) -o /usr/local/bin/ardurover && \
-  chmod +x /usr/local/bin/ardurover && \
-  /usr/local/bin/ardurover -S -I1 --home 42.3902,-71.1476,14,0 --model rover --sysid 2"
-```
-
-2. **Koordinatör Yazılımının Derlenmesi ve Çalıştırılması:**
-   Simülasyon ortamında her iki aracın da GPS kilidi aldığı (`EKF3 IMU0 is using GPS`) doğrulandıktan sonra **üçüncü bir terminal** açılarak proje ana dizinine geçilir, `Makefile` üzerinden yazılım derlenir ve başlatılır:
-
-```bash
-# Proje ana dizinine girin
-cd MAVLink_System
-
-# Linux ve macOS ortamlarını Makefile ile derleyin
+git clone --recurse-submodules https://github.com/MelihCSE/tusmec-uav-ugv-heterogeneous-control.git
+cd tusmec-uav-ugv-heterogeneous-control
 make clean && make
-
-# Heterojen koordinasyon yazılımını başlatın
-./mission_app
 ```
 
-## 4. Uygulanan Algoritma ve Senaryo
+### 3.3 Çok Araçlı Simülasyonu Başlatma (ArduPilot SITL + Docker)
+`simulation/start_sitl.sh` betiği, ilk çalıştırmada `simulation/Dockerfile` üzerinden imajı bir kez oluşturur (resmi `copter.parm` ve `rover.parm` parametre dosyaları dahil) ve istenen sayıda İHA + İKA konteynerini tek komutla çağırır:
 
-### 4.1 Alan Tarama Algoritması: Boustrophedon 
-Bu projede İHA'nın belirlenen görev sahasını eksiksiz ve enerji verimli şekilde taraması için **Boustrophedon (Biçerdöver) Kapsama Yolu Planlama** algoritması uygulanmıştır.
+```bash
+# Örnek 1: 1 İHA + 2 İKA başlatma
+./simulation/start_sitl.sh 1 2
 
-* **Çalışma Prensibi:**
-  1. İHA'nın GPS kilidi aldığı başlangıç konumu merkez alınarak dikdörtgen bir tarama bölgesi tanımlanır.
-  2. Belirlenen tarama aralığına (*step size*) göre alan paralel şeritlere bölünür.
-  3. İHA her şerit sonunda başlangıç noktasına geri dönmek yerine ardışık şeritleri zıt yönlerde (ileri–geri zigzag) takip edecek şekilde ara noktalar (*waypoints*) üretilir.
-  4. Yerel metre cinsinden hesaplanan $(x, y)$ ofsetleri, Dünya yarıçapı ve enlem kosinüsü düzeltmesi kullanılarak gerçek GPS koordinatlarına (`latitude`, `longitude`) dönüştürülür.
+# Örnek 2: 2 İHA + 2 İKA başlatma
+./simulation/start_sitl.sh 2 2
 
-* **Seçim Gerekçesi:**
-  * **Tam Kapsama Garantisi:** Açık ve dışbükey alanlarda kör nokta bırakmadan %100 görsel/sensör kapsaması sağlar.
-  * **Enerji ve Zaman Verimliliği:** Dönüş manevralarını ve boşta kat edilen mesafeyi en aza indirerek batarya ömrü kısıtlı olan İHA'ların görev süresini optimize eder.
-  * **Düşük Hesaplama Maliyeti:** Gömülü C ortamında dinamik bellek karmaşıklığı yaratmadan gerçek zamanlı ve deterministik olarak rota üretebilir.
+# Tüm simülasyon konteynerlerini durdurma ve temizleme
+./simulation/stop_sitl.sh
+```
+
+**Otomatik Port ve Kimlik Planı (`Instance N`):**
+| Araç Sırası (`N`) | `SYSID` | QGroundControl Portu | Koordinatör (`mission_app`) Portu |
+| :-: | :-: | :-: | :-: |
+| `0` | `1` | `127.0.0.1:5760` | `127.0.0.1:5762` |
+| `1` | `2` | `127.0.0.1:5770` | `127.0.0.1:5772` |
+| `2` | `3` | `127.0.0.1:5780` | `127.0.0.1:5782` |
+| `3` | `4` | `127.0.0.1:5790` | `127.0.0.1:5792` |
+
+### 3.4 QGroundControl Ayarları ve Uygulamayı Çalıştırma
+1. QGroundControl içinde **Application Settings → Comm Links → Add** menüsünden kullanılacak araç sayısı kadar **TCP** bağlantısı eklenir (`127.0.0.1`, portlar: `5760`, `5770`, `5780`, `5790`; *Automatically Connect on Start* işaretli).
+2. Tüm araçlar QGC haritasında görünüp GPS/EKF kilidi aldıktan sonra koordinatör başlatılır:
+```bash
+# Varsayılan config/mission.json ile çalıştır
+./mission_app
+
+# Veya özel bir görev yapılandırmasıyla çalıştır
+./mission_app config/mission.json
+```
+> **Yeni Araç Ekleme:** Yeni bir İHA veya İKA eklemek için C koduna dokunmadan yalnızca json dosyası içindeki `vehicles` dizisine yeni araç kaydını eklemek ve ilgili araç sayısını başlatmak yeterlidir.
 
 ---
 
-### 4.2 Uçtan Uca Görev Senaryosu ve Durum Makinesi
-Heterojen sürü koordinasyonu, araç tipinden bağımsız çalışan polimorfik `Vehicle_t` (`VTable`) arayüzü üzerinde 5 aşamalı bir **Sonlu Durum Makinesi (Finite State Machine)** ile yürütülür:
+## 4. Uygulanan Algoritmalar ve Sistem Akışı
 
-1. **`STATE_INIT` (Başlatma ve Rota Üretimi):**
-   * İHA (`SYSID: 1`) ve İKA (`SYSID: 2`) ile TCP/MAVLink bağlantıları kurulur ve 10 Hz telemetri akışı başlatılır.
-   * Her iki araçtan ilk geçerli GPS verisi alındığında Boustrophedon planlayıcı çalıştırılarak tarama noktaları oluşturulur.
-2. **`STATE_TAKEOFF` (Kalkış ve Hazırlık):**
-   * İHA `GUIDED` moda alınır, motorları `ARM` edilir ve `MAV_CMD_NAV_TAKEOFF` komutu ile hedef tarama irtifasına (15 m) yükseltilir.
-   * Eş zamanlı olarak İKA `GUIDED` moda alınıp `ARM` edilerek sürüşe hazır bekletilir.
-3. **`STATE_SCAN` (Otonom Alan Taraması):**
-   * İHA üretilen tarama noktalarını sırayla takip eder; her noktaya varış **Haversine** küresel mesafe formülü ile denetlenir.
-   * Tarama sırasında belirlenen sanal hedef bölgesine girildiğinde hedef tespiti tetiklenir.
-4. **`STATE_UGV_ASSIGN` (Eş Zamanlı Görev Atama):**
-   * Tespit edilen hedefin GPS koordinatları koordinatöre iletilir ve koordinatör bu noktaya gitme görevini İKA'ya atar.
-   * İKA hedefe doğru ilerlerken İHA alan tarama görevine kesintisiz devam eder.
-5. **`STATE_MISSION_COMPLETE` (Görev Tamamlama ve Güvenli Sonlandırma):**
-   * İKA hedef konuma belirlenen varış toleransı içerisine girdiğinde `HOLD` moduna geçerek durur.
-   * İHA güvenli iniş (`LAND`) moduna alınır ve görev başarıyla sonlandırılır.
+### 4.1 Alan Tarama ve Otomatik Alan Bölme: Boustrophedon (`planner.c`)
+* Görev sahası, sistemdeki aktif `CAP_AERIAL_SCAN` yetenekli İHA sayısına ($N$) göre `boustrophedon_partition()` ile otomatik olarak $N$ eşit dikey alt-bölgeye bölünür.
+* Her alt-bölge için yerel metre ofsetleri WGS84 enlem/boylam değerlerine dönüştürülerek zigzag (*Boustrophedon*) ara noktaları üretilir ve kuyruğa ayrı bir `TASK_AERIAL_SCAN` görevi olarak eklenir.
+* **İrtifa Katmanlama (*Vertical Deconfliction*):** Çoklu İHA operasyonunda çarpışma riskini ortadan kaldırmak için her İHA'ya $h_k = h_{\text{base}} + 5k\text{ m}$ olacak şekilde farklı seyir irtifası (`15 m`, `20 m`, ...) atanır.
 
-## 5. Simülasyon Test Videosu
+### 4.2 Çok Araçlı Görev Atama: Macar Algoritması & Yetenek Kuyruğu
+* Araçlar isimle değil, **yetenek bitmask'leri** (`CAP_AERIAL_SCAN`, `CAP_GROUND_REACH`) ile eşleştirilir.
+* Her yetenek grubu için boşta ve bağlı araçlar ($n_{\text{row}}$) ile bekleyen görevler ($n_{\text{col}}$) arasında Haversine mesafesine dayalı bir maliyet matrisi oluşturulur.
+* **Macar Algoritması (*Hungarian / Kuhn-Munkres*, $O(n^3)$):** En kısa artırıcı yol (*shortest augmenting path*) formunda uygulanmıştır; araç sayısı ile görev sayısının eşit olmadığı (*unbalanced*) durumlarda sıfır dolgusu (*dummy padding*) ile global minimum toplam maliyetli optimal eşleştirmeyi üretir.
+* **Seçim Gerekçesi:** Açgözlü (*greedy*) en yakın komşu yaklaşımının aksine tüm araç–görev çiftlerini birlikte optimize ederek toplam enerji/mesafe maliyetini minimize eder ve küçük/orta ölçekli sürülerde mikrosaniyeler içinde deterministik optimal çözüm verir.
 
-* Uçtan uca senaryo akışını (İHA kalkışı, Boustrophedon alan taraması, hedef tespiti, İKA görev ataması ve hedefe varış) içeren test kaydına aşağıdaki YouTube bağlantısından ulaşabilirsiniz:
-* [İHA–İKA Heterojen Sürü Koordinasyonu Test Kaydı](https://www.youtube.com/watch?v=6VOp2Cag1vo)
+### 4.3 Güvenli Haberleşme ve 4 Aşamalı Durum Makinesi 
+* **Haberleşme Güvenilirliği:** `GPS_RAW_INT` üzerinden 3D Fix doğrulaması; `mavlink_parse_char_buffer` ile kanal çakışmasız çözümleme; `COMMAND_ACK` doğrulaması + `2000 ms` zaman aşımı + 3 yeniden deneme; 1 Hz GCS `HEARTBEAT` gönderimi; yalnızca hedef değiştiğinde yönlendirme komutu gönderimi.
+* **Durum Makinesi:**
+  1. **`STATE_INIT`**: Tüm araçlarda 3D GPS kilidi beklenir; İHA sayısına göre tarama alt-bölgeleri ve (istenirse) rastgele hedefler üretilip `TaskQueue`'ya eklenir.
+  2. **`STATE_PREPARE`**: Tüm araçlar bloklamasız (*non-blocking*) `prepare()` ile paralel hazırlanır (`UAV`: `GUIDED → ARM → TAKEOFF`; `UGV`: `GUIDED → ARM`, `TAKEOFF` gönderilmez).
+  3. **`STATE_RUNNING`**: Macar algoritması ile görevler dağıtılır; İHA'lar alan taraması yaparken keşfettikleri hedefleri `TASK_GROUND_REACH` olarak kuyruğa ekler ve İKA'lar hedeflere yönlendirilir. Görev, **tüm tarama noktaları ve keşfedilen tüm kara hedefleri tamamlanmadan** sonlanmaz.
+  4. **`STATE_MISSION_COMPLETE`**: Tüm hava araçları `LAND`, kara araçları `HOLD` moduna alınarak görev güvenle kapatılır.
+
+### 4.4 Hedef Tespiti Modeli ve Bilinen Sınırlamalar (Henüz erişkin değil)
+Hedef koordinatları `config/mission.json` dosyasından okunur veya görev sahası içinde rastgele üretilir. Mevcut simülasyonda gerçek bir kamera/görüntü işleme hattı yerine Haversine mesafesi tabanlı **sanal sensör modeli** ($d(\text{İHA}, \text{Hedef}) \le R_{\text{detect}}$) kullanılmaktadır. Görüş hattı engelleri ve kamera açısı modellenmemiştir; ancak tespit olayı koordinatöre yalnızca `(lat, lon)` olarak iletildiği için ileride gerçek bir algılama düğümüyle aynı arayüz üzerinden değiştirilebilir.
+
+---
+
+## 5. Simülasyon Test Kaydı
+
+* **Faz 1 (1 İHA + 1 İKA) Test Kaydı:** [YouTube — İHA–İKA Heterojen Sürü Koordinasyonu](https://www.youtube.com/watch?v=6VOp2Cag1vo)
+* **Çok Araçlı (2 İHA + 2 İKA + Hata Toleransı) Final Test Kaydı:** *(24–25 Aralık final testi sonrası eklenecek)*
+
+---
 
 ## 6. Referanslar ve Literatür Taraması
-**Akademik Kaynakça ve Literatür**
-* gemini.google.com
-* www.mdpi.com
-* www.ardupilot.org/
-* mavlink.io
-* https://www.researchgate.net/figure/Structure-of-a-MAVLink-frame_fig3_339216647
-* [arxiv.org](https://arxiv.org/html/2412.12776v2)
 
+1. **Kuhn, H. W. (1955).** *The Hungarian Method for the Assignment Problem*. Naval Research Logistics Quarterly, 2(1–2), 83–97.
+2. **Choset, H. (2001).** *Coverage for Robotics — A Survey of Recent Results*. Annals of Mathematics and Artificial Intelligence, 31(1), 113–126.
+3. **Gerkey, B. P., & Matarić, M. J. (2004).** *A Formal Analysis and Taxonomy of Task Allocation in Multi-Robot Systems*. The International Journal of Robotics Research (IJRR), 23(9), 939–954.
+4. **Li, T., Li, Y., & Qian, Y. (2016).** *Improved Hungarian algorithm for assignment problems of serial-parallel systems*. Journal of Systems Engineering and Electronics, 27(4), 858–870. (DOI: `10.21629/JSEE.2016.04.14`)
+5. **ArduPilot Documentation** — SITL, ArduCopter & ArduRover: https://ardupilot.org/
+6. **MAVLink v2 Protocol & Official C Library (`c_library_v2`)**: https://mavlink.io/ | https://github.com/mavlink/c_library_v2
+7. **UAV–UGV Heterojen Sürü Koordinasyonu Literatür Referansı**: https://arxiv.org/html/2412.12776v2
+ 
