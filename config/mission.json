@@ -9,32 +9,16 @@
     },
 
     "vehicles": [
-        {
-        "type": "UAV",
-        "id": 1,
-        "ip": "127.0.0.1",
-        "port": 5762,
-        "capabilities": ["AERIAL_SCAN"]
-        },
-        {
-        "type": "UGV",
-        "id": 2,
-        "ip": "127.0.0.1",
-        "port": 5772,
-        "capabilities": ["GROUND_REACH"]
-        },
-        {
-        "type": "UGV",
-        "id": 3,
-        "ip": "127.0.0.1",
-        "port": 5782,
-        "capabilities": ["GROUND_REACH"]
-        }
+        {"type": "UAV", "id": 1, "ip": "127.0.0.1", "port": 5762, "capabilities": ["AERIAL_SCAN"]},
+        {"type": "UAV", "id": 2, "ip": "127.0.0.1", "port": 5772, "capabilities": ["AERIAL_SCAN"]},
+        {"type": "UGV", "id": 3, "ip": "127.0.0.1", "port": 5782, "capabilities": ["GROUND_REACH"]},
+        {"type": "UGV", "id": 4, "ip": "127.0.0.1", "port": 5792, "capabilities": ["GROUND_REACH"]}
     ],
 
     "targets": [
         { "latitude": 42.389850, "longitude": -71.147900 },
-        { "latitude": 42.390150, "longitude": -71.147300 }
+        { "latitude": 42.390150, "longitude": -71.147300 },
+        { "latitude": 42.389850, "longitude": -71.147100 }
     ],
     "random_target_count": 0
 

@@ -5,7 +5,7 @@
 
 
 double hungarian_solve(int n_rows, int n_cols, const double cost[ASSIGNER_MAX_N][ASSIGNER_MAX_N], int out_assigment[ASSIGNER_MAX_N]){
-    if(cost == NULL || out_assigment == NULL || n_cols <= 0 || n_cols <= 0 || n_rows > ASSIGNER_MAX_N || n_cols > ASSIGNER_MAX_N) return -1.0;
+    if(cost == NULL || out_assigment == NULL || n_rows <= 0 || n_cols <= 0 || n_rows > ASSIGNER_MAX_N || n_cols > ASSIGNER_MAX_N) return -1.0;
 
     int dim = (n_rows > n_cols) ? n_rows : n_cols;
 

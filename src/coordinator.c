@@ -1,5 +1,6 @@
 #include "coordinator.h"
 #include "mavlink_helper.h"
+#include "assigner.h"
 #include <float.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,41 +23,69 @@ int coordinator_add_vehicle(Coordinator_t *coord, Vehicle_t *vehicle) {
     return 0;
 }
 
-// Helper: Assign pending tasks to the closest idle vehicle with matching capability
-static void assign_pending_tasks(Coordinator_t *coord) {
-    for (int i = 0; i < coord->queue.count; i++) {
-        Task_t *t = &coord->queue.tasks[i];
-        if (t->status != TASK_PENDING) continue;
+static void assign_for_capability(Coordinator_t* coord, uint32_t cap){
+    int veh_idx[ASSIGNER_MAX_N];
+    int task_idx[ASSIGNER_MAX_N];
+    int n_veh = 0, n_task = 0;
 
-        Rotation_t task_ref = (t->type == TASK_AERIAL_SCAN) ? t->waypoints[t->current_wp] : t->target_point;
-
-        int best_idx = -1;
-        double best_dist = DBL_MAX;
-
-        for (int v_idx = 0; v_idx < coord->vehicle_count; v_idx++) {
-            Vehicle_t *v = coord->vehicles[v_idx];
-            if (!v->is_connected) continue;
-            if (v->role_state != VEH_STATE_IDLE) continue;
-            if ((v->capabilities & t->required_cap) != t->required_cap) continue;
-
-            Rotation_t v_pos = {v->telemetry.latitude, v->telemetry.longitude, v->telemetry.altitude};
-            double dist = gps_distance(v_pos, task_ref);
-            if (dist < best_dist) {
-                best_dist = dist;
-                best_idx = v_idx;
-            }
-        }
-
-        if (best_idx >= 0) {
-            t->status = TASK_ASSIGNED;
-            t->assigned_vehicle_idx = best_idx;
-            coord->vehicles[best_idx]->role_state = VEH_STATE_BUSY;
-            coord->vehicles[best_idx]->has_target = false;
-            printf("[COORD] Task #%d (type=%d) assigned to %s (dist: %.1f m)\n",
-                   t->id, (int)t->type, coord->vehicles[best_idx]->name, best_dist);
+    // Claim free vehicles that have this capability
+    for(int i=0; i<coord->vehicle_count && n_veh < ASSIGNER_MAX_N; i++){
+        Vehicle_t* v = coord->vehicles[i];
+        if(v->is_connected && v->role_state == VEH_STATE_IDLE && (v->capabilities & cap) == cap){
+            veh_idx[n_veh++] = i;
         }
     }
+
+    // Claim tasks that have this capability
+    for(int i=0; i<coord->queue.count && n_task < ASSIGNER_MAX_N; i++){
+        Task_t* t = &coord->queue.tasks[i];
+        if(t->status == TASK_PENDING && t->required_cap == cap){
+            task_idx[n_task++] = i;
+        }
+    }
+
+    if(n_veh == 0 || n_task == 0) return;
+
+    // Build the Cost Matrix
+    double cost[ASSIGNER_MAX_N][ASSIGNER_MAX_N];
+    for(int r=0; r<n_veh; r++){
+        Vehicle_t* v = coord->vehicles[veh_idx[r]];
+        Rotation_t v_pos = {v->telemetry.latitude, v->telemetry.longitude, v->telemetry.altitude};
+
+        for(int c=0; c<n_task; c++){
+            Task_t* t = &coord->queue.tasks[task_idx[c]];
+            Rotation_t ref = (t->type == TASK_AERIAL_SCAN) ? t->waypoints[t->current_wp] : t->target_point;
+            cost[r][c] = gps_distance(v_pos, ref);      // Fill cost matrix wia gps_distance function
+        }
+    }
+
+    // Find the global optimum matches with Hungarian-Algorithm
+    int assignment[ASSIGNER_MAX_N];
+    double total_cost = hungarian_solve(n_veh, n_task, cost, assignment);
+
+    // Apply the optimum matches
+    for(int r=0; r<n_veh; r++){
+        int c = assignment[r];
+        if (c<0) continue;
+
+        Vehicle_t* v = coord->vehicles[veh_idx[r]];
+        Task_t* t = &coord->queue.tasks[task_idx[c]];
+
+        t->status = TASK_ASSIGNED;
+        t->assigned_vehicle_idx = veh_idx[r];
+        v->role_state = VEH_STATE_BUSY;
+        v->has_target = false;
+        printf("[COORD_HUNGARIAN] Task %d -> %s (cost: %.1fm | total optimal: %.1f m)\n", t->id, v->name, cost[r][c], total_cost);
+    }
 }
+
+
+// Helper: Call capability function to implement every vehicles task with Hungarian-Algorithm
+static void assign_pending_tasks(Coordinator_t *coord) {
+    assign_for_capability(coord, CAP_AERIAL_SCAN);
+    assign_for_capability(coord, CAP_GROUND_REACH);
+}
+
 
 int coordinator_step(Coordinator_t *coord) {
     if (coord == NULL || coord->vehicle_count <= 0) {
