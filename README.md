@@ -138,8 +138,8 @@ make clean && make
 ### 4.2 Çok Araçlı Görev Atama: Macar Algoritması & Yetenek Kuyruğu
 * Araçlar isimle değil, **yetenek bitmask'leri** (`CAP_AERIAL_SCAN`, `CAP_GROUND_REACH`) ile eşleştirilir.
 * Her yetenek grubu için boşta ve bağlı araçlar ($n_{\text{row}}$) ile bekleyen görevler ($n_{\text{col}}$) arasında Haversine mesafesine dayalı bir maliyet matrisi oluşturulur.
-* **Macar Algoritması (*Hungarian / Kuhn-Munkres*, $O(n^3)$):** En kısa artırıcı yol (*shortest augmenting path*) formunda uygulanmıştır; araç sayısı ile görev sayısının eşit olmadığı (*unbalanced*) durumlarda sıfır dolgusu (*dummy padding*) ile global minimum toplam maliyetli optimal eşleştirmeyi üretir.
-* **Seçim Gerekçesi:** Açgözlü (*greedy*) en yakın komşu yaklaşımının aksine tüm araç–görev çiftlerini birlikte optimize ederek toplam enerji/mesafe maliyetini minimize eder ve küçük/orta ölçekli sürülerde mikrosaniyeler içinde deterministik optimal çözüm verir.
+* **Macar Algoritması (*Hungarian / Kuhn-Munkres*, $O(n^3)$):** En kısa artırıcı yol formunda uygulanmıştır; araç sayısı ile görev sayısının eşit olmadığı durumlarda sıfır dolgulama ile global minimum toplam maliyetli optimal eşleştirmeyi üretir.
+* **Seçim Gerekçesi:** Açgözlü en yakın komşu yaklaşımının aksine tüm araç–görev çiftlerini birlikte optimize ederek toplam enerji/mesafe maliyetini minimize eder ve küçük/orta ölçekli sürülerde mikrosaniyeler içinde deterministik optimal çözüm verir.
 
 ### 4.3 Güvenli Haberleşme ve 4 Aşamalı Durum Makinesi 
 * **Haberleşme Güvenilirliği:** `GPS_RAW_INT` üzerinden 3D Fix doğrulaması; `mavlink_parse_char_buffer` ile kanal çakışmasız çözümleme; `COMMAND_ACK` doğrulaması + `2000 ms` zaman aşımı + 3 yeniden deneme; 1 Hz GCS `HEARTBEAT` gönderimi; yalnızca hedef değiştiğinde yönlendirme komutu gönderimi.
