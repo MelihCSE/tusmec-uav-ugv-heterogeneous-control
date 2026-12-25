@@ -8,10 +8,11 @@ ArduPilot SITL simülasyon ortamında C dili ve MAVLink v2 protokolü kullanıla
 
 * **`config/`**: Araç listesi, yetenekler (`AERIAL_SCAN`, `GROUND_REACH`), tarama sahası ölçüleri ve hedef koordinatlarını içeren JSON yapılandırma dosyaları (`mission.json`).
 * **`docs/`**: Teknik değerlendirme raporu (`teknik_rapor.pdf`), donanım şemaları ve görseller.
-* **`include/`**: Modüler C başlık dosyaları (`vehicle.h`, `coordinator.h`, `planner.h`, `assigner.h`, `task.h`, `config.h`, `mavlink_helper.h`, `net_tcp.h`, `cJSON.h`) ve **`git submodule`** olarak bağlı resmi MAVLink v2 C kütüphanesi (`include/mavlink/c_library_v2`).
+* **`include/`**: Modüler C başlık dosyaları (`vehicle.h`, `coordinator.h`, `planner.h`, `assigner.h`, `task.h`, `config.h`, `logger.h`, `mavlink_helper.h`, `net_tcp.h`, `cJSON.h`) ve **`git submodule`** olarak bağlı resmi MAVLink v2 C kütüphanesi (`include/mavlink/c_library_v2`).
 * **`params/`**: ArduCopter ve ArduRover için referans parametre dosyaları (`uav.params`, `ugv.params`).
-* **`simulation/`**: Çok araçlı ArduPilot SITL Docker (`Dockerfile`), parametrik başlatma/durdurma (`start_sitl.sh`, `stop_sitl.sh`) ve test logları.
-* **`src/`**: Polimorfik araç sürücüleri (`uav.c`, `ugv.c`, `vehicle.c`), Boustrophedon alan bölme planlayıcısı (`planner.c`), Macar (*Hungarian*) görev atanması (`assigner.c`), görev kuyruğu (`task.c`), JSON yükleyici (`config.c`), MAVLink/TCP katmanı (`mavlink_helper.c`, `net_tcp.c`) ve ana koordinatör yapısı (`coordinator.c`, `main.c`).
+* **`simulation/`**: Çok araçlı ArduPilot SITL Docker (`Dockerfile`), parametrik başlatma/durdurma (`start_sitl.sh`, `stop_sitl.sh`) ve CSV test logları (`logs/telemetry.csv`, `logs/events.csv`).
+* **`src/`**: Polimorfik araç sürücüleri (`uav.c`, `ugv.c`, `vehicle.c`), Boustrophedon alan bölme planlayıcısı (`planner.c`), Macar (*Hungarian*) görev atama (`assigner.c`), görev kuyruğu (`task.c`), JSON yükleyici (`config.c`), CSV kayıt modülü (`logger.c`), MAVLink/TCP katmanı (`mavlink_helper.c`, `net_tcp.c`) ve ana koordinatör (`coordinator.c`, `main.c`).
+* **`tests/`**: Planlayıcı, Macar algoritması ve görev devri için birim test paketi (`test_suite.c`).
 
 ---
 
@@ -85,11 +86,12 @@ graph TD
 | **Yer Kontrol İstasyonu** | QGroundControl v4.x | TCP portları (`5760`, `5770`, `5780`, `5790`) |
 
 ### 3.2 Projeyi Klonlama ve Derleme
-MAVLink kütüphanesi `git submodule` olarak bağlı olduğu için `--recurse-submodules` ile klonlanlanır:
+MAVLink kütüphanesi `git submodule` olarak bağlı olduğu için `--recurse-submodules` ile klonlanır:
 ```bash
 git clone --recurse-submodules https://github.com/MelihCSE/tusmec-uav-ugv-heterogeneous-control.git
 cd tusmec-uav-ugv-heterogeneous-control
 make clean && make
+make test   # Birim testlerini çalıştırır (5/5)
 ```
 
 ### 3.3 Çok Araçlı Simülasyonu Başlatma (ArduPilot SITL + Docker)
@@ -137,27 +139,34 @@ make clean && make
 
 ### 4.2 Çok Araçlı Görev Atama: Macar Algoritması & Yetenek Kuyruğu
 * Araçlar isimle değil, **yetenek bitmask'leri** (`CAP_AERIAL_SCAN`, `CAP_GROUND_REACH`) ile eşleştirilir.
-* Her yetenek grubu için boşta ve bağlı araçlar ($n_{\text{row}}$) ile bekleyen görevler ($n_{\text{col}}$) arasında Haversine mesafesine dayalı bir maliyet matrisi oluşturulur.
+* Her yetenek grubu için boşta ve bağlı araçlar ($n_{\text{row}}$) ile bekleyen görevler ($n_{\text{col}}$) arasında Haversine mesafesi ve batarya cezasını (`mesafe + 0.5 × (100 - batarya%)`) içeren bir maliyet matrisi oluşturulur.
 * **Macar Algoritması (*Hungarian / Kuhn-Munkres*, $O(n^3)$):** En kısa artırıcı yol (*shortest augmenting path*) formunda uygulanmıştır; araç sayısı ile görev sayısının eşit olmadığı (*unbalanced*) durumlarda sıfır dolgusu (*dummy padding*) ile global minimum toplam maliyetli optimal eşleştirmeyi üretir.
 * **Seçim Gerekçesi:** Açgözlü (*greedy*) en yakın komşu yaklaşımının aksine tüm araç–görev çiftlerini birlikte optimize ederek toplam enerji/mesafe maliyetini minimize eder ve küçük/orta ölçekli sürülerde mikrosaniyeler içinde deterministik optimal çözüm verir.
 
 ### 4.3 Güvenli Haberleşme ve 4 Aşamalı Durum Makinesi 
 * **Haberleşme Güvenilirliği:** `GPS_RAW_INT` üzerinden 3D Fix doğrulaması; `mavlink_parse_char_buffer` ile kanal çakışmasız çözümleme; `COMMAND_ACK` doğrulaması + `2000 ms` zaman aşımı + 3 yeniden deneme; 1 Hz GCS `HEARTBEAT` gönderimi; yalnızca hedef değiştiğinde yönlendirme komutu gönderimi.
+* **Hata Toleransı ve Kayıt:** `5000 ms` `HEARTBEAT` zaman aşımı veya `≤ %20` kritik batarya durumunda araç `FAULT` olarak işaretlenir, `RTL` gönderilir ve aktif görevi kaldığı `current_wp` noktasından başka araca devredilir. Görev süresince telemetri (1 Hz) ve olay kayıtları `simulation/logs/` altına CSV olarak yazılır.
 * **Durum Makinesi:**
   1. **`STATE_INIT`**: Tüm araçlarda 3D GPS kilidi beklenir; İHA sayısına göre tarama alt-bölgeleri ve (istenirse) rastgele hedefler üretilip `TaskQueue`'ya eklenir.
   2. **`STATE_PREPARE`**: Tüm araçlar bloklamasız (*non-blocking*) `prepare()` ile paralel hazırlanır (`UAV`: `GUIDED → ARM → TAKEOFF`; `UGV`: `GUIDED → ARM`, `TAKEOFF` gönderilmez).
   3. **`STATE_RUNNING`**: Macar algoritması ile görevler dağıtılır; İHA'lar alan taraması yaparken keşfettikleri hedefleri `TASK_GROUND_REACH` olarak kuyruğa ekler ve İKA'lar hedeflere yönlendirilir. Görev, **tüm tarama noktaları ve keşfedilen tüm kara hedefleri tamamlanmadan** sonlanmaz.
-  4. **`STATE_MISSION_COMPLETE`**: Tüm hava araçları `LAND`, kara araçları `HOLD` moduna alınarak görev güvenle kapatılır.
+  4. **`STATE_MISSION_COMPLETE`**: Tüm hava araçlarına `LAND`, kara araçlarına `HOLD` komutu gönderilir ve soketler kapatılmadan önce 2 sn güvenli kapanış beklenir.
 
-### 4.4 Hedef Tespiti Modeli ve Bilinen Sınırlamalar (Henüz erişkin değil)
+### 4.4 Hedef Tespiti Modeli ve Bilinen Sınırlamalar
 Hedef koordinatları `config/mission.json` dosyasından okunur veya görev sahası içinde rastgele üretilir. Mevcut simülasyonda gerçek bir kamera/görüntü işleme hattı yerine Haversine mesafesi tabanlı **sanal sensör modeli** ($d(\text{İHA}, \text{Hedef}) \le R_{\text{detect}}$) kullanılmaktadır. Görüş hattı engelleri ve kamera açısı modellenmemiştir; ancak tespit olayı koordinatöre yalnızca `(lat, lon)` olarak iletildiği için ileride gerçek bir algılama düğümüyle aynı arayüz üzerinden değiştirilebilir.
 
 ---
 
-## 5. Simülasyon Test Kaydı
+## 5. Simülasyon Test Kaydı ve Görseller
 
 * **Faz 1 (1 İHA + 1 İKA) Test Kaydı:** [YouTube — İHA–İKA Heterojen Sürü Koordinasyonu](https://www.youtube.com/watch?v=6VOp2Cag1vo)
-* **Çok Araçlı (2 İHA + 2 İKA + Hata Toleransı) Final Test Kaydı:** *(24–25 Aralık final testi sonrası eklenecek)*
+* **Çok Araçlı (2 İHA + 2 İKA) Final Test Kaydı:** *(YouTube bağlantısı eklenecek)*
+
+| İHA-1 (Batı Bölgesi — 15 m) | İHA-2 (Doğu Bölgesi — 20 m) |
+| :---: | :---: |
+| ![İHA-1 Tarama](docs/screenshots/qgc_uav1_west_zone.jpg) | ![İHA-2 Tarama](docs/screenshots/qgc_uav2_east_zone.jpg) |
+| **İKA-3 (Hedef #0)** | **İKA-4 (Hedef #2 → #1)** |
+| ![İKA-3 Görev](docs/screenshots/qgc_ugv3_target.jpg) | ![İKA-4 Görev](docs/screenshots/qgc_ugv4_dual_target.jpg) |
 
 ---
 
