@@ -98,13 +98,17 @@ static void assign_pending_tasks(Coordinator_t *coord) {
 
 // Helper: Detects low battery send VEH_STATE_FAULT, send RTL and give the current task another vehicle from exact current_wp point.
 static void check_vehicle_health(Coordinator_t *coord, uint64_t now_ms) {
+    (void)now_ms;
+    uint64_t cur_ms = get_time_ms();
+
     for (int i = 0; i < coord->vehicle_count; i++) {
         Vehicle_t *v = coord->vehicles[i];
         if (v->role_state == VEH_STATE_FAULT) continue;
 
         bool hb_lost  = !v->is_connected ||
                         (v->telemetry.last_heartbeat_ms > 0 &&
-                         (now_ms - v->telemetry.last_heartbeat_ms > HEARTBEAT_TIMEOUT_MS));
+                         cur_ms > v->telemetry.last_heartbeat_ms &&
+                         (cur_ms - v->telemetry.last_heartbeat_ms > HEARTBEAT_TIMEOUT_MS));
         bool low_batt = (v->telemetry.battery_remaining >= 0 &&
                          v->telemetry.battery_remaining <= LOW_BATTERY_PCT);
 

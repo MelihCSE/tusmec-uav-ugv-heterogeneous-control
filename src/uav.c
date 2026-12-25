@@ -133,7 +133,7 @@ Vehicle_t UAV_create(uint8_t id, const char *ip, uint16_t port, uint32_t capabil
     
     uav.sock_fd = tcp_connect(uav.ip, port);
     if (uav.sock_fd >= 0) {
-        mavlink_request_data_stream(uav.sock_fd, uav.mavlink_id, 10);   // Request 10hz temeletry flow
+        mavlink_request_data_stream(uav.sock_fd, uav.mavlink_id, 4);   // Request 4Hz telemetry flow
         uav.is_connected = true;
     }
 

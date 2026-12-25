@@ -28,7 +28,7 @@ void mavlink_poll_telemetry(Vehicle_t* vehicle, MavlinkParser_t* parser){
 
     uint8_t temp[4096];
     ssize_t bytes_read;
-    int max_reads = 10;
+    int max_reads = 64;
     while(max_reads-- > 0){
 
         bytes_read = tcp_receive(vehicle->sock_fd, temp, sizeof(temp));     // Recevie TCP and provide connection properly

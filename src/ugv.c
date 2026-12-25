@@ -131,7 +131,7 @@ Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabil
     
     ugv.sock_fd = tcp_connect(ugv.ip, port);
     if(ugv.sock_fd >= 0){
-        mavlink_request_data_stream(ugv.sock_fd, ugv.mavlink_id, 10); // Request 10hz temeletry flow
+        mavlink_request_data_stream(ugv.sock_fd, ugv.mavlink_id, 4); // Request 4Hz telemetry flow
         ugv.is_connected = true;
     }
 
