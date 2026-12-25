@@ -4,6 +4,11 @@
 #include <float.h>
 #include <stdio.h>
 #include <string.h>
+#include "logger.h"
+
+#define HEARTBEAT_TIMEOUT_MS    5000
+#define LOW_BATTERY_PCT         20
+
 
 void coordinator_init(Coordinator_t *coord, const MissionConfig_t *cfg) {
     if (coord == NULL) return;
@@ -55,13 +60,15 @@ static void assign_for_capability(Coordinator_t* coord, uint32_t cap){
         for(int c=0; c<n_task; c++){
             Task_t* t = &coord->queue.tasks[task_idx[c]];
             Rotation_t ref = (t->type == TASK_AERIAL_SCAN) ? t->waypoints[t->current_wp] : t->target_point;
-            cost[r][c] = gps_distance(v_pos, ref);      // Fill cost matrix wia gps_distance function
+            double batt_penalty = (100 - v->telemetry.battery_remaining) * 0.5;
+            cost[r][c] = gps_distance(v_pos, ref) + batt_penalty;      // Fill cost matrix wia gps_distance function and battery penalty
         }
     }
 
     // Find the global optimum matches with Hungarian-Algorithm
     int assignment[ASSIGNER_MAX_N];
     double total_cost = hungarian_solve(n_veh, n_task, cost, assignment);
+    if (total_cost < 0.0) return;
 
     // Apply the optimum matches
     for(int r=0; r<n_veh; r++){
@@ -76,9 +83,12 @@ static void assign_for_capability(Coordinator_t* coord, uint32_t cap){
         v->role_state = VEH_STATE_BUSY;
         v->has_target = false;
         printf("[COORD_HUNGARIAN] Task %d -> %s (cost: %.1fm | total optimal: %.1f m)\n", t->id, v->name, cost[r][c], total_cost);
+
+        char detail[128];
+        snprintf(detail, sizeof(detail), "task_id=%d cost=%.1fm total_opt=%.1fm", t->id, cost[r][c], total_cost);
+        logger_log_event(get_time_ms(), "TASK_ASSIGNED", v->name, detail);
     }
 }
-
 
 // Helper: Call capability function to implement every vehicles task with Hungarian-Algorithm
 static void assign_pending_tasks(Coordinator_t *coord) {
@@ -86,13 +96,52 @@ static void assign_pending_tasks(Coordinator_t *coord) {
     assign_for_capability(coord, CAP_GROUND_REACH);
 }
 
+// Helper: Detects low battery send VEH_STATE_FAULT, send RTL and give the current task another vehicle from exact current_wp point.
+static void check_vehicle_health(Coordinator_t *coord, uint64_t now_ms) {
+    for (int i = 0; i < coord->vehicle_count; i++) {
+        Vehicle_t *v = coord->vehicles[i];
+        if (v->role_state == VEH_STATE_FAULT) continue;
+
+        bool hb_lost  = !v->is_connected ||
+                        (v->telemetry.last_heartbeat_ms > 0 &&
+                         (now_ms - v->telemetry.last_heartbeat_ms > HEARTBEAT_TIMEOUT_MS));
+        bool low_batt = (v->telemetry.battery_remaining >= 0 &&
+                         v->telemetry.battery_remaining <= LOW_BATTERY_PCT);
+
+        if (hb_lost || low_batt) {
+            v->role_state = VEH_STATE_FAULT;
+            if (low_batt && v->is_connected && v->VTable.rtl != NULL) {
+                v->VTable.rtl(v);
+            }
+            fprintf(stderr, "[FAULT] %s removed (%s | batt=%d%%). Reassigning active tasks!\n",
+                    v->name, hb_lost ? "HEARTBEAT_TIMEOUT" : "LOW_BATTERY",
+                    v->telemetry.battery_remaining);
+            logger_log_event(now_ms, hb_lost ? "FAULT_HB_TIMEOUT" : "FAULT_LOW_BATTERY",
+                             v->name, "Vehicle removed from active duty");
+
+            // Give the missing tasks back to the vehicles where it remains. 
+            for (int t_idx = 0; t_idx < coord->queue.count; t_idx++) {
+                Task_t *t = &coord->queue.tasks[t_idx];
+                if (t->status == TASK_ASSIGNED && t->assigned_vehicle_idx == i) {
+                    t->status = TASK_PENDING;
+                    t->assigned_vehicle_idx = -1;
+                    printf("[HANDOFF] Task #%d returned to queue (from wp %d) for reassignment!\n",
+                           t->id, t->current_wp);
+                    char hdetail[96];
+                    snprintf(hdetail, sizeof(hdetail), "task_id=%d resume_wp=%d", t->id, t->current_wp);
+                    logger_log_event(now_ms, "TASK_HANDOFF", v->name, hdetail);
+                }
+            }
+        }
+    }
+}
 
 int coordinator_step(Coordinator_t *coord) {
     if (coord == NULL || coord->vehicle_count <= 0) {
         return -1;
     }
 
-    // 1. Send 1 Hz GCS heartbeat to all connected vehicles
+    // 1. Send 1 Hz GCS heartbeat and write 1 Hz CSV telemetry snapshot
     static uint64_t last_gcs_hb_ms = 0;
     uint64_t now_ms = get_time_ms();
     if (now_ms - last_gcs_hb_ms >= 1000) {
@@ -100,6 +149,7 @@ int coordinator_step(Coordinator_t *coord) {
             if (coord->vehicles[i]->is_connected) {
                 mavlink_send_gcs_heartbeat(coord->vehicles[i]->sock_fd);
             }
+            logger_log_telemetry(now_ms, coord->vehicles[i]);
         }
         last_gcs_hb_ms = now_ms;
     }
@@ -173,7 +223,7 @@ int coordinator_step(Coordinator_t *coord) {
                     remaining_slots);
 
                 coord->config.target_count += added;
-                printf("[COORD] Generated %d random targets (total: %d).\n", added, coord->config.random_target_count); 
+                printf("[COORD] Generated %d random targets (total: %d).\n", added, coord->config.target_count); 
             }
 
             printf("[COORD] All %d vehicles GPS locked. %d scan zones (%d total points) queued.\n",
@@ -216,6 +266,7 @@ int coordinator_step(Coordinator_t *coord) {
 
         case STATE_RUNNING: {
             // Assign any pending tasks to available capable vehicles
+            check_vehicle_health(coord, now_ms);
             assign_pending_tasks(coord);
 
             double wp_tol = coord->config.scan_area.waypoint_tolerance_m;
@@ -251,6 +302,10 @@ int coordinator_step(Coordinator_t *coord) {
                                    k, v->name,
                                    coord->config.targets[k].latitude,
                                    coord->config.targets[k].longitude, tid);
+                            char tdetail[128];
+                            snprintf(tdetail, sizeof(tdetail), "target_idx=%d lat=%.6f lon=%.6f ground_task=%d",
+                                     k, coord->config.targets[k].latitude, coord->config.targets[k].longitude, tid);
+                            logger_log_event(now_ms, "TARGET_DETECTED", v->name, tdetail);
                         }
                     }
 
@@ -259,6 +314,7 @@ int coordinator_step(Coordinator_t *coord) {
                         v->role_state = VEH_STATE_IDLE;
                         v->has_target = false;
                         printf("[COORD] Aerial Scan Task #%d COMPLETED by %s.\n", t->id, v->name);
+                        logger_log_event(now_ms, "SCAN_TASK_COMPLETED", v->name, "Aerial scan zone finished");
                     }
                 } else if (t->type == TASK_GROUND_REACH) {
                     v->VTable.guidance(v, t->target_point.longitude, t->target_point.latitude, 0.0);
@@ -270,6 +326,9 @@ int coordinator_step(Coordinator_t *coord) {
                         v->has_target = false;
                         printf("[COORD] Ground Task #%d COMPLETED by %s (dist: %.2f m).\n",
                                t->id, v->name, dist);
+                        char gdetail[96];
+                        snprintf(gdetail, sizeof(gdetail), "task_id=%d dist=%.2fm", t->id, dist);
+                        logger_log_event(now_ms, "GROUND_TASK_COMPLETED", v->name, gdetail);
                     }
                 }
             }
@@ -277,21 +336,34 @@ int coordinator_step(Coordinator_t *coord) {
             // Mission finishes ONLY when ALL scan tasks and ALL discovered ground tasks are done
             if (task_queue_all_complete(&coord->queue)) {
                 printf("[COORD] All %d tasks completed! Finishing mission...\n", coord->queue.count);
+                logger_log_event(now_ms, "MISSION_COMPLETE", "COORDINATOR", "All tasks completed");
                 coord->status = STATE_MISSION_COMPLETE;
             }
             break;
         }
 
         case STATE_MISSION_COMPLETE: {
-            for (int i = 0; i < coord->vehicle_count; i++) {
-                Vehicle_t *v = coord->vehicles[i];
-                if (v->capabilities & CAP_AERIAL_SCAN) {
-                    v->VTable.landing(v);
-                } else {
-                    v->VTable.hold_vehicle(v);
+            static bool shutdown_sent = false;
+            static uint64_t shutdown_ms = 0;
+
+            if (!shutdown_sent) {
+                for (int i = 0; i < coord->vehicle_count; i++) {
+                    Vehicle_t *v = coord->vehicles[i];
+                    if (!v->is_connected || v->role_state == VEH_STATE_FAULT) continue;
+                    if (v->capabilities & CAP_AERIAL_SCAN) {
+                        v->VTable.landing(v);
+                    } else {
+                        v->VTable.hold_vehicle(v);
+                    }
                 }
+                shutdown_sent = true;
+                shutdown_ms = now_ms;
+                printf("[COORD] Shutdown commands (LAND/HOLD) sent. Waiting 2s before closing sockets...\n");
             }
-            return 1;
+            if (now_ms - shutdown_ms >= 2000) {
+                return 1;
+            }
+            break;
         }
     }
 

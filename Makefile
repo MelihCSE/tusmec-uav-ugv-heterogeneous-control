@@ -18,7 +18,7 @@ TARGET  := mission_app
 SRCS := $(wildcard $(SRC_DIR)/*.c)
 OBJS := $(patsubst $(SRC_DIR)/%.c, $(OBJ_DIR)/%.o, $(SRCS))
 
-.PHONY: all clean run
+.PHONY: all clean run test
 
 all: $(TARGET)
 
@@ -31,6 +31,10 @@ $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c
 
 run: all
 	./$(TARGET)
+
+test: $(OBJ_DIR)/planner.o $(OBJ_DIR)/assigner.o $(OBJ_DIR)/task.o
+	$(CC) $(CFLAGS) tests/test_suite.c $(OBJ_DIR)/planner.o $(OBJ_DIR)/assigner.o $(OBJ_DIR)/task.o -o $(OBJ_DIR)/test_suite $(LDFLAGS)
+	./$(OBJ_DIR)/test_suite
 
 clean:
 	rm -rf $(OBJ_DIR) $(TARGET)

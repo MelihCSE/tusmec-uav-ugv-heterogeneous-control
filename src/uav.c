@@ -8,6 +8,8 @@
 #define COPTER_MODE_GUIDED 4
 #define COPTER_MODE_LOITER 5
 #define COPTER_MODE_LAND   9
+#define COPTER_MODE_RTL    6
+
 
 // VTable->update_telemetry
 static void uav_update_telemetry(Vehicle_t* self){
@@ -107,6 +109,12 @@ static void uav_hold_vehicle(Vehicle_t* self){
     mavlink_send_set_mode(self->sock_fd, self->mavlink_id, COPTER_MODE_LOITER);
 }
 
+static int uav_rtl(Vehicle_t* self){
+    if(self == NULL) return -1;
+    
+    return mavlink_send_set_mode(self->sock_fd, self->mavlink_id, COPTER_MODE_RTL);
+}
+
 Vehicle_t UAV_create(uint8_t id, const char *ip, uint16_t port, uint32_t capabilities){
     Vehicle_t uav;
     memset(&uav, 0, sizeof(Vehicle_t));
@@ -120,6 +128,8 @@ Vehicle_t UAV_create(uint8_t id, const char *ip, uint16_t port, uint32_t capabil
     uav.mavlink_id = id;
     uav.port = port;
     uav.parser = calloc(1, sizeof(MavlinkParser_t));
+    uav.telemetry.battery_remaining = 100;
+    uav.telemetry.last_heartbeat_ms = get_time_ms();
     
     uav.sock_fd = tcp_connect(uav.ip, port);
     if (uav.sock_fd >= 0) {
@@ -133,6 +143,7 @@ Vehicle_t UAV_create(uint8_t id, const char *ip, uint16_t port, uint32_t capabil
     uav.VTable.landing          = uav_landing;
     uav.VTable.guidance         = uav_guidance;
     uav.VTable.hold_vehicle     = uav_hold_vehicle;
+    uav.VTable.rtl              = uav_rtl;
 
     return uav;
 }

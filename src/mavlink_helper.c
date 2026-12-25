@@ -49,6 +49,7 @@ void mavlink_poll_telemetry(Vehicle_t* vehicle, MavlinkParser_t* parser){
                     mavlink_msg_heartbeat_decode(&parser->msg, &hb);
                     vehicle->telemetry.isArmed = (hb.base_mode & MAV_MODE_FLAG_SAFETY_ARMED) != 0;
                     vehicle->telemetry.autopilot = (uint8_t)hb.custom_mode;
+                    vehicle->telemetry.last_heartbeat_ms = get_time_ms();
 
                     break;
                 }
@@ -92,6 +93,15 @@ void mavlink_poll_telemetry(Vehicle_t* vehicle, MavlinkParser_t* parser){
                         }
                     }
                     
+                    break;
+                }
+
+                case MAVLINK_MSG_ID_SYS_STATUS: {
+                    mavlink_sys_status_t sys;
+                    mavlink_msg_sys_status_decode(&parser->msg, &sys);
+                    if (sys.battery_remaining >= 0) {
+                        vehicle->telemetry.battery_remaining = sys.battery_remaining;
+                    }
                     break;
                 }
 

@@ -6,8 +6,9 @@
 #include <unistd.h>
 
 // ArduRover Ride Mode Constants
-#define ROVER_MODE_HOLD 4
-#define ROVER_MODE_GUIDED 15
+#define ROVER_MODE_HOLD     4
+#define ROVER_MODE_GUIDED   15
+#define ROVER_MODE_RTL      11
 
 
 static void ugv_update_telemetry(Vehicle_t *self){
@@ -104,12 +105,20 @@ static void ugv_hold_vehicle(Vehicle_t* self){
     mavlink_send_set_mode(self->sock_fd, self->mavlink_id, ROVER_MODE_HOLD);
 }
 
+
+static int ugv_rtl(Vehicle_t* self){
+    if(self == NULL) return -1;
+    
+    return mavlink_send_set_mode(self->sock_fd, self->mavlink_id, ROVER_MODE_RTL);
+}
+
+
 Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabilities){
     Vehicle_t ugv;
     memset(&ugv, 0, sizeof(ugv));
 
     snprintf(ugv.name, VEHICLE_NAME_LENGTH, "UGV_%u", id);
-    snprintf(ugv.ip, VEHICLE_IP_LENGTH, "%s", (ip == NULL) ? ip : "127.0.0.1");
+    snprintf(ugv.ip, VEHICLE_IP_LENGTH, "%s", (ip != NULL) ? ip : "127.0.0.1");
     
     ugv.capabilities = (capabilities != CAP_NONE) ? capabilities : CAP_GROUND_REACH;
     ugv.type =  VEHICLE_TYPE_UGV;
@@ -117,6 +126,8 @@ Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabil
     ugv.mavlink_id = id;
     ugv.port = port;
     ugv.parser = calloc(1, sizeof(MavlinkParser_t));
+    ugv.telemetry.battery_remaining = 100;
+    ugv.telemetry.last_heartbeat_ms = get_time_ms();
     
     ugv.sock_fd = tcp_connect(ugv.ip, port);
     if(ugv.sock_fd >= 0){
@@ -129,6 +140,7 @@ Vehicle_t UGV_create(uint8_t id, const char* ip, uint16_t port, uint32_t capabil
     ugv.VTable.landing          = ugv_landing;
     ugv.VTable.guidance         = ugv_guidance;
     ugv.VTable.hold_vehicle     = ugv_hold_vehicle;
+    ugv.VTable.rtl              = ugv_rtl;
 
     return ugv;
 }

@@ -42,6 +42,8 @@ typedef struct
     bool gps_flag;
     uint8_t gps_fix_type;
     uint8_t satellites_visible;
+    int8_t battery_remaining;
+    uint64_t last_heartbeat_ms;
 
 } Telemetry_t;
 
@@ -83,6 +85,7 @@ typedef struct
     int (*landing)(Vehicle_t *self);
     void (*guidance)(Vehicle_t *self, double longitude, double latitude, double altitude);
     void (*hold_vehicle)(Vehicle_t *self);
+    int (*rtl)(Vehicle_t *self);
 
 } VTable_t;
 

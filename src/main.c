@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include "logger.h"
 
 #include "coordinator.h"
 #include "vehicle.h"
@@ -15,6 +16,10 @@ int main(int argc, char *argv[]) {
     if (config_load(cfg_path, &cfg) < 0 || cfg.vehicle_count <= 0) {
         fprintf(stderr, "Error: Failed to load mission config (%s).\n", cfg_path);
         return EXIT_FAILURE;
+    }
+
+    if (logger_init("simulation/logs/telemetry.csv", "simulation/logs/events.csv") == 0) {
+        printf("[LOGGER] CSV logging active -> simulation/logs/{telemetry,events}.csv\n");
     }
 
     // 2. Initialize coordinator and create all vehicles dynamically
@@ -57,10 +62,11 @@ int main(int argc, char *argv[]) {
         usleep(100000);
     }
 
-    // 4. Clean up all vehicles
+    // 4. Clean up all vehicles and close CSV logs
     for (int i = 0; i < cfg.vehicle_count; i++) {
         vehicle_destroy(&vehicles[i]);
     }
+    logger_close();
 
     return 0;
 }
